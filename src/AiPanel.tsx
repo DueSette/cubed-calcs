@@ -35,6 +35,8 @@ export interface AiPanelProps {
   players: [Setup, Setup];
   /** Your other party members (not on the field, not dead). */
   bench?: Setup[];
+  /** A partner fighting beside you: you bring 3 (slot A and your next 2), then come its Pokémon; party[active] is in your slot B. */
+  ally?: { trainer: string; party: Setup[]; active: number };
   weather: Scenario["weather"];
   weatherSource: Scenario["weatherSource"];
   terrain: Scenario["terrain"];
@@ -154,7 +156,12 @@ export function AiPanel(props: AiPanelProps) {
     for (let slot = 0; slot < nSlots; slot++) disabled[slot * 2 + 1] = dis(props.enemyOnField[slot]);
     const sc: Scenario = {
       doubles: props.doubles,
-      player: { party: [...playerSlots, ...(props.bench ?? [])].slice(0, 6).map(toScenarioMon), active: playerSlots.map((_, i) => i), side: props.playerSide },
+      player: props.ally && props.doubles
+        ? (() => {
+          const yours = [playerSlots[0], ...(props.bench ?? [])].slice(0, 3);
+          return { party: [...yours, ...props.ally.party].map(toScenarioMon), active: [0, yours.length + props.ally.active], side: props.playerSide, partner: props.ally.trainer };
+        })()
+        : { party: [...playerSlots, ...(props.bench ?? [])].slice(0, 6).map(toScenarioMon), active: playerSlots.map((_, i) => i), side: props.playerSide },
       enemy: { party, active, side: props.enemySide, trainer: props.trainer, trainerB: props.trainerB },
       weather: props.weather, weatherSource: props.weatherSource, terrain: props.terrain,
       trickRoom: props.trickRoom, gravity: props.gravity, inverse: props.inverse,

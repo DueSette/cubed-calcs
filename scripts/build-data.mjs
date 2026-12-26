@@ -394,6 +394,25 @@ write("moves.json", moves);
 write("abilities.json", abilities);
 write("items.json", items);
 write("learnsets.json", learnsets);
+// Two-on-two battles with a partner on your side (multi_2_vs_2 in the map scripts: Maxie + Courtney against you and
+// Steven at the Space Center). Each opponent gets `withTrainer` (the other opponent) and `allies` (who fights beside
+// you; at Meteor Falls one per rival version, picked by your starter like the rival's own fights).
+{
+  const mapsDir = join(SRC, "data/maps");
+  for (const map of existsSync(mapsDir) ? readdirSync(mapsDir) : []) {
+    const path = join(mapsDir, map, "scripts.inc");
+    if (!existsSync(path)) continue;
+    for (const m of readFileSync(path, "utf8").matchAll(/^\s*multi_(?:fixed_)?2_vs_2\s+(\w+)\s*,\s*\w+\s*,\s*(\w+)\s*,\s*\w+\s*,\s*(\w+)/gm)) {
+      const [, a, b, ally] = m;
+      for (const [k, other] of [[a, b], [b, a]]) {
+        const t = trainers[k];
+        if (!t || !trainers[ally]) { warnings.push(`multi battle in ${map}: ${k} or ${ally} isn't a trainer`); continue; }
+        t.withTrainer = other;
+        t.allies = [...new Set([...(t.allies ?? []), ally])];
+      }
+    }
+  }
+}
 write("trainers.json", trainers);
 write("typechart.json", typeChart);
 write("typechart-inverse.json", inverseTypeChart);

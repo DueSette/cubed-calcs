@@ -105,6 +105,10 @@ export interface Trainer {
   /** Items the trainer can use in battle. */
   items: string[];
   party: TrainerMon[];
+  /** Two-on-two battle with a partner on your side (multi_2_vs_2): the other opponent... */
+  withTrainer?: string;
+  /** ...and who fights beside you (one per rival version at Meteor Falls). */
+  allies?: string[];
 }
 
 export const species = speciesJson as unknown as Record<string, Species>;

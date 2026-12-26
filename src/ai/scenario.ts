@@ -40,7 +40,8 @@ export interface ScenarioSide {
 
 export interface Scenario {
   doubles: boolean;
-  player: ScenarioSide;
+  /** partner: the trainer fighting beside you (BATTLE_TYPE_INGAME_PARTNER); its Pokémon follow yours in the party. */
+  player: ScenarioSide & { partner?: string };
   /** trainerB: the partner in a two-trainer battle (BATTLE_TYPE_TWO_OPPONENTS): party slots 3-5 are its. */
   enemy: ScenarioSide & { trainer: string; trainerB?: string };
   weather: WeatherKind;
@@ -241,7 +242,9 @@ export function buildState(sc: Scenario): BattleState {
   const lastMoves = sc.lastMoves ?? ["MOVE_NONE", "MOVE_NONE", "MOVE_NONE", "MOVE_NONE"];
   return {
     battleMons, battlersCount: count, absentBattlerFlags: absent,
-    battleTypeFlags: C.BATTLE_TYPE_TRAINER | (sc.doubles ? C.BATTLE_TYPE_DOUBLE : 0) | (sc.enemy.trainerB ? C.BATTLE_TYPE_TWO_OPPONENTS : 0),
+    battleTypeFlags: C.BATTLE_TYPE_TRAINER | (sc.doubles ? C.BATTLE_TYPE_DOUBLE : 0) | (sc.enemy.trainerB ? C.BATTLE_TYPE_TWO_OPPONENTS : 0)
+      // A partner beside you: assumed set like the expansion's multi_2_vs_2 (in-game partner, multi battle).
+      | (sc.player.partner ? C.BATTLE_TYPE_INGAME_PARTNER | C.BATTLE_TYPE_MULTI : 0),
     battleTurnCounter: sc.battleTurn ?? 1,
     statuses3: [0, 0, 0, 0], statuses4: [0, 0, 0, 0], disableStructs,
     protectStructs: [0, 1, 2, 3].map(emptyProtect),

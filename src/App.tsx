@@ -117,10 +117,13 @@ function boxStarter(box: BoxEntry[]): Starter | undefined {
   return found.length === 1 ? found[0] : undefined;
 }
 /** A spot's trainers, yours first: the rival version for your starter (box first, else your last pick) and side. */
+/** Partners named by your starter in the middle: MAY_TREECKO_METEOR_FALLS is the May who helps you if you chose Treecko. */
+const RIVAL_ALLY_ID = /^(?:TRAINER_)?(MAY|BRENDAN)_(TREECKO|TORCHIC|MUDKIP)_/;
 function yourVersionFirst(ids: string[], pref: RivalPref): string[] {
-  if (ids.length < 2 || !ids.some((k) => RIVAL_ID.test(k))) return ids;
+  const parts = (k: string) => RIVAL_ID.exec(k) ?? RIVAL_ALLY_ID.exec(k);
+  if (ids.length < 2 || !ids.some((k) => parts(k))) return ids;
   const score = (k: string) => {
-    const m = RIVAL_ID.exec(k);
+    const m = parts(k);
     return m ? (m[2] === pref.starter ? 2 : 0) + (m[1] === pref.rival ? 1 : 0) : -1;
   };
   return [...ids].sort((a, b) => score(b) - score(a));
@@ -426,6 +429,12 @@ function selfHpOf(move: string, r: DamageResult | null, attacker: Battler, defen
 
 // ---------- A side: two slots (B only in doubles) and its field conditions ----------
 
+/** Your partner in a two-on-two battle: up to 3 Pokémon (FillPartnerParty), the one in your slot B and who fainted. */
+interface AllyState { trainer: string; party: Setup[]; active: number; fainted: number[] }
+/** A partner's Pokémon as the game builds them: its first 3, levelled like any trainer's. */
+const buildAllyParty = (key: string, playerLevel: number, evsOn: boolean): Setup[] =>
+  trainers[key].party.slice(0, 3).map((m) => fromTrainerMon(m, playerLevel, evsOn, trainers[key].party));
+
 interface SideState {
   slots: [Setup, Setup];
   /** Slot shown and used in the calculations (0 = A, 1 = B). */
@@ -514,6 +523,18 @@ export default function App() {
     const t = trainers[key];
     const party = t.party.map((m) => fromTrainerMon(m, level, evsOn, t.party));
     setTrainerKey(key);
+    // Two-on-two with a partner on your side (Maxie + Courtney vs you and Steven): both opponents and your partner.
+    if (t.withTrainer && trainers[t.withTrainer]) {
+      const both = buildEnemyParty(key, t.withTrainer, level, evsOn);
+      setDoubles(true);
+      setEnemy((st) => ({ ...st, slots: [both.party[0], both.party[both.split ?? 1]], sel: 0 }));
+      setEnemyTrainer({ trainer: key, partner: t.withTrainer, split: both.split, party: both.party, active: [0, both.split ?? 1] });
+      const pick = t.allies && yourVersionFirst(t.allies, { rival: loadRivalPref().rival, starter: starter ?? loadRivalPref().starter })[0];
+      if (pick) setAllyTrainer(pick, level, evsOn);
+      return;
+    }
+    dropAutoAlly(key);
+    dropAutoAlly(key);
     if (t.double && party.length >= 2) {
       setDoubles(true);
       setEnemy((st) => ({ ...st, slots: [party[0], party[1]], sel: 0 }));
@@ -597,6 +618,8 @@ export default function App() {
   const [weatherSource, setWeatherSource] = useState<WeatherSource>("move");
   const [terrain, setTerrain] = useState<Terrain>("none");
   const [doubles, setDoubles] = useState(false);
+  /** A partner fighting beside you in doubles (Steven at the Space Center): its Pokémon go in your slot B. */
+  const [ally, setAlly] = useState<AllyState | null>(null);
   const [rooms, setRooms] = useState<Rooms>({});
   const [selected, setSelected] = useState<{ side: "player" | "enemy"; index: number }>({ side: "player", index: 0 });
 
@@ -752,6 +775,18 @@ export default function App() {
     });
   }, [trainerEvs, playerLevel]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // Your partner's Pokémon level up with you too: rebuild them, keeping the HP, status and boosts of the one out.
+  useEffect(() => {
+    if (!ally) return;
+    const party = buildAllyParty(ally.trainer, playerLevel, trainerEvs);
+    setAlly((a) => (a && a.trainer === ally.trainer ? { ...a, party } : a));
+    setPlayer((st) => {
+      const fresh = party[ally.active], s = st.slots[1];
+      if (!fresh || fresh.species !== s.species) return st;
+      return { ...st, slots: [st.slots[0], { ...fresh, hpPercent: s.hpPercent, status: s.status, stages: s.stages }] };
+    });
+  }, [trainerEvs, playerLevel]); // eslint-disable-line react-hooks/exhaustive-deps
+
   const loadFromBox = (e: BoxEntry) => updateSlot("player", pSel, { ...e.setup, boxId: e.id });
   const saveCurrent = () => {
     const id = newId();
@@ -770,6 +805,12 @@ export default function App() {
   const loadTrainerMon = (trainer: string, party: Setup[], index: number, isDouble: boolean) => {
     // A new opponent: inverse on for the trainers known to fight that way, off otherwise (you can still flip it).
     if (enemyTrainer?.trainer !== trainer) setRooms((r) => ({ ...r, inverse: INVERSE_TRAINERS.has(trainer) }));
+    // A new two-on-two fight with a partner on your side: load both opponents and your partner.
+    if (enemyTrainer?.trainer !== trainer && trainers[trainer]?.withTrainer) {
+      openFight(trainer, playerLevel, trainerEvs);
+      return;
+    }
+    if (enemyTrainer?.trainer !== trainer) dropAutoAlly(trainer);
     if (isDouble && party.length >= 2 && !(enemyTrainer?.trainer === trainer && doubles)) {
       // First load from a double-battle trainer: send out the clicked Pokémon with a partner.
       const second = index === 0 ? 1 : 0;
@@ -806,6 +847,31 @@ export default function App() {
     setEnemy((st) => ({ ...st, slots: [et.active[0] === a ? st.slots[0] : party[a], party[split]], sel: 0 }));
     setEnemyTrainer({ trainer: et.trainer, partner, split, party, active: [a, split], fainted });
   };
+  /** A partner that came with the last fight (Steven after Maxie) leaves when another opponent is loaded; one you
+   *  picked yourself stays. */
+  const dropAutoAlly = (next: string) => {
+    const prev = enemyTrainer && trainers[enemyTrainer.trainer];
+    if (ally && prev?.allies?.includes(ally.trainer) && !trainers[next]?.allies?.includes(ally.trainer)) setAlly(null);
+  };
+  /** Your partner (null: none). Its lead goes in your slot B, and the battle becomes a double battle. */
+  const setAllyTrainer = (key: string | null, level = playerLevel, evsOn = trainerEvs) => {
+    if (!key) { setAlly(null); return; }
+    const party = buildAllyParty(key, level, evsOn);
+    if (!party.length) return;
+    setAlly({ trainer: key, party, active: 0, fainted: [] });
+    setDoubles(true);
+    setPlayer((st) => ({ ...st, slots: [st.slots[0], party[0]] }));
+  };
+  /** Your partner sends in party[i] in your slot B; with outFainted the one leaving is marked fainted. */
+  const sendInAlly = (i: number, outFainted = false) => {
+    if (!ally || !ally.party[i]) return;
+    setAlly({ ...ally, active: i, fainted: [...new Set([...ally.fainted, ...(outFainted ? [ally.active] : [])])].filter((x) => x !== i) });
+    setDoubles(true);
+    setPlayer((st) => ({ ...st, slots: [st.slots[0], ally.party[i]] }));
+  };
+  const toggleAllyFainted = (i: number) =>
+    setAlly((a) => a && { ...a, fainted: a.fainted.includes(i) ? a.fainted.filter((x) => x !== i) : [...a.fainted, i] });
+
   /** The loaded trainer sends in party[index] in the selected slot; with outFainted the one leaving is marked fainted. */
   const sendIn = (index: number, outFainted: boolean) => {
     if (!enemyTrainer) return;
@@ -863,6 +929,10 @@ export default function App() {
           onChange={(s) => updateSlot("player", pSel, s)}
           onSide={(side) => setPlayer((st) => ({ ...st, side }))} field={field} others={[pAlly, eBattler, eAlly]}
           footer={<>
+            {(doubles || ally) && (
+              <AllyLoader ally={ally} rival={{ rival: loadRivalPref().rival, starter: starter ?? loadRivalPref().starter }}
+                onPick={(k) => setAllyTrainer(k)} onSendIn={(i) => sendInAlly(i)} onToggleFainted={toggleAllyFainted} />
+            )}
             <BoxPanel entries={box} onEntries={setBox} activeId={pMon.boxId} onLoad={loadFromBox} defense={defense}
               onSaveCurrent={saveCurrent} makeSetup={fromImported}
               onSaveFile={(h, d, top) => { setHandoff(h); setDifficulty(d); if (top) setPlayerLevel(top); }} />
@@ -881,7 +951,8 @@ export default function App() {
               trainerB={doubles ? enemyTrainer.partner : undefined} partnerStart={enemyTrainer.split}
               enemyParty={enemyTrainer.party} enemyActive={enemyTrainer.active} enemyFainted={enemyTrainer.fainted ?? []}
               enemyOnField={enemy.slots} aiSlot={eSel} onAiSlot={(i) => setEnemy((st) => ({ ...st, sel: i }))}
-              players={[mine(player.slots[0]), mine(player.slots[1])]} bench={bench.map(mine)} weather={weather} weatherSource={weatherSource} terrain={terrain}
+              players={[mine(player.slots[0]), ally && doubles ? player.slots[1] : mine(player.slots[1])]} bench={bench.map(mine)}
+              ally={ally && doubles ? { trainer: ally.trainer, party: ally.party, active: ally.active } : undefined} weather={weather} weatherSource={weatherSource} terrain={terrain}
               trickRoom={rooms.trickRoom} gravity={rooms.gravity} inverse={rooms.inverse}
               playerSide={player.side} enemySide={enemy.side} />
           ) : (
@@ -1375,6 +1446,49 @@ function FieldPanel(p: {
 }
 
 // ---------- Trainer loader (opponent panel) ----------
+
+/** Your partner in a two-on-two battle (Steven at the Space Center): pick the trainer, send its Pokémon into your
+ *  slot B, mark them fainted. Two-on-two fights load their partner by themselves. */
+function AllyLoader({ ally, rival, onPick, onSendIn, onToggleFainted }: {
+  ally: AllyState | null; rival: RivalPref;
+  onPick: (k: string | null) => void; onSendIn: (i: number) => void; onToggleFainted: (i: number) => void;
+}) {
+  const t = ally ? trainers[ally.trainer] : undefined;
+  return (
+    <div className="trainer ally">
+      <div className="line partner-line">
+        <span className="muted small" title="A trainer fighting beside you (like Steven at the Space Center): your slot B is theirs, the AI picks its moves, and you bring 3 Pokémon">
+          Partner beside you
+        </span>
+        <TrainerSearch value={ally?.trainer ?? ""} onChange={(k) => onPick(k)} placeholder="Fighting alongside someone? Search them" rival={rival} />
+        {ally && <button className="icon" onClick={() => onPick(null)} title="No partner">×</button>}
+      </div>
+      {ally && t && (
+        <div className="chips">
+          {ally.party.map((s, i) => {
+            const out = i === ally.active, dead = ally.fainted.includes(i);
+            const mon = t.party[i];
+            return (
+              <div key={i} className={`party-cell${dead ? " fainted" : ""}${out ? " out" : ""}`}
+                onContextMenu={(e) => { e.preventDefault(); onToggleFainted(i); }}>
+                <button className="chip party-chip" title="Send out in your slot B (right-click: KO)" onClick={() => onSendIn(i)}>
+                  <span className="sprite-holder">
+                    <Sprite key={s.species} species={s.species} />
+                    {mon?.item && <ItemIcon key={mon.item} item={mon.item} off={false} />}
+                  </span>
+                  <span>{speciesLabel(s.species)}</span>
+                  <span className="muted small">{out ? "On the field" : `Lv${s.level}`}</span>
+                </button>
+                <button className="faint-btn" onClick={() => onToggleFainted(i)}
+                  title={dead ? "Fainted: click to bring it back" : "Mark as fainted"}>{dead ? "Fainted" : "KO"}</button>
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}
 
 function TrainerLoader({ onLoad, doubles, partner, split, setPartner, active, fainted, canFaint, onToggleFainted, difficulty, setDifficulty, trainerEvs, setTrainerEvs, playerLevel, setPlayerLevel, trainer, setTrainer, starter }: {
   onLoad: (trainer: string, party: Setup[], index: number, isDouble: boolean) => void;
