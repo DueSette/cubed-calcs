@@ -1,6 +1,17 @@
-# inclement-calc
+# Cubed Calcs
 
-A damage calculator for the ROM hack **Inclement Emerald** (v1.13), as a static site.
+Damage and AI calculators for ROM hacks, as a static site. Pick the game from the title at the top of the page
+(or open `?game=unbound`). Each game has its own data, damage engine and AI, behind the shared UI
+(`src/game.ts`, `src/games/`):
+
+- **Inclement Emerald** (v1.13): everything below.
+- **Pokémon Unbound** (2.1.1.1): data from Complete Fire Red Upgrade and Dynamic Pokémon Expansion plus the
+  community trainer doc; see `src/games/unbound/PORTING.md`. Run `sh scripts/download-unbound.sh` and
+  `npm run data:unbound` once before `npm run dev`.
+
+## Inclement Emerald
+
+A damage calculator for the ROM hack **Inclement Emerald** (v1.13).
 Damage numbers come from our own port of Inclement's damage formula (`src/engine/`), because the game's formula differs from the official games and from Smogon's calc (see below).
 The AI predictions are our own code too: how likely the AI is to switch out, which Pokémon it sends in, and how likely it is to pick each move.
 They follow the rules in Inclement's source ([BuffelSaft/pokeemerald](https://github.com/BuffelSaft/pokeemerald)).

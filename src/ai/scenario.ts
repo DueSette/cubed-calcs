@@ -66,6 +66,8 @@ export interface Scenario {
   /** Turns each battler has been on the field (0 = just came in this turn). */
   turnsOut?: number[];
   battleTurn?: number;
+  /** The difficulty picked on the page, lower case (Unbound: the AI's level for trainers shared by all difficulties). */
+  difficulty?: string;
 }
 
 const STAGE_KEYS = ["atk", "def", "spe", "spa", "spd", "acc", "eva"] as const; // statStages[1..7]

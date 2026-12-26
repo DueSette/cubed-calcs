@@ -9,3 +9,7 @@ for (const needed of ["data-source/generated/inclement/meta.json", "data-source/
     process.exit(1);
   }
 }
+if (!existsSync("data-source/generated/unbound/meta.json") || !existsSync("data-source/generated/unbound-ai/constants.json")) {
+  console.error("Missing data-source/generated/unbound/meta.json.\nRun: sh scripts/download-unbound.sh && npm run data:unbound");
+  process.exit(1);
+}

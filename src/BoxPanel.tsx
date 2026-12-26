@@ -3,11 +3,11 @@
 
 import { useRef, useState, type DragEvent } from "react";
 import { decodeHandoff, type DecodedHandoff } from "./handoff.ts";
-import { readSave, SaveError, type InclementSave } from "./saveFile.ts";
+import { SaveError, type SaveData } from "./saveFile.ts";
 import type { Setup } from "./App.tsx";
 import { exportSet, parseSets, type ImportedMon } from "./sets.ts";
 import { speciesLabel } from "./ui.tsx";
-import { moves } from "./data/inclement.ts";
+import { game, info, moves, storageKey } from "./game.ts";
 
 const moveName = (m: string) => moves[m]?.name ?? m;
 import { spriteUrls } from "./sprites.ts";
@@ -43,8 +43,8 @@ export const plannedOf = (entries: BoxEntry[]) =>
     ? entries.filter((e) => e.planned && e.state !== "dead")
     : entries.filter((e) => e.state === "party");
 
-const STORAGE_KEY = "inclement-calc.box.v1";
-const GRAVEYARD_KEY = "inclement-calc.graveyard-boxes.v1";
+const STORAGE_KEY = storageKey("box.v1");
+const GRAVEYARD_KEY = storageKey("graveyard-boxes.v1");
 function loadGraveyard(): number[] {
   try {
     const v = JSON.parse(localStorage.getItem(GRAVEYARD_KEY) ?? "[]");
@@ -114,11 +114,11 @@ export function BoxPanel(props: {
   defense?: { against: string; byId: Record<string, DefenseScore> };
 }) {
   const fileInput = useRef<HTMLInputElement>(null);
-  const [save, setSave] = useState<{ name: string; data: InclementSave } | null>(null);
+  const [save, setSave] = useState<{ name: string; data: SaveData } | null>(null);
   const [graveyard, setGraveyard] = useState<number[]>(loadGraveyard);
   const readFile = async (file: File) => {
     try {
-      const data = readSave(new Uint8Array(await file.arrayBuffer()));
+      const data = game.readSave!(new Uint8Array(await file.arrayBuffer()));
       setSave({ name: file.name, data });
       setMessages([]);
     } catch (e) {
@@ -135,7 +135,7 @@ export function BoxPanel(props: {
     const h = decodeHandoff({ v: 1, mons: all });
     h.from = "your save file";
     h.run = `${s.trainer}, ${save.name}`;
-    if (s.unknown) h.errors.push(`${s.unknown} Pokémon have species numbers Inclement doesn't use (is this another game's save?).`);
+    if (s.unknown) h.errors.push(`${s.unknown} Pokémon have species numbers ${info.short} doesn't use (is this another game's save?).`);
     saveGraveyard(graveyard);
     const top = Math.max(0, ...all.filter((m) => m.state !== "dead").map((m) => m.level));
     props.onSaveFile(h, s.difficulty, top);
@@ -288,7 +288,7 @@ export function BoxPanel(props: {
         </div>
       )}
       <div className="line">
-        <button onClick={() => fileInput.current?.click()}>Read save file…</button>
+        {game.readSave && <button onClick={() => fileInput.current?.click()}>Read save file…</button>}
         <button onClick={props.onSaveCurrent}>Save the one on the field</button>
         <input ref={fileInput} type="file" accept=".sav,.srm,.sa1,.fla" hidden
           onChange={(e) => { const f = e.target.files?.[0]; if (f) readFile(f); e.target.value = ""; }} />

@@ -1,4 +1,5 @@
 // Saves are built byte by byte here (as in NuzDiary's tests): no real save files in the repo.
+import "./games/use-inclement.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { items, moves, species } from "./data/inclement.ts";

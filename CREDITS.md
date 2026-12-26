@@ -1,6 +1,7 @@
 # Credits and licences
 
-Inclement Calc is an unofficial, non-commercial fan tool for the ROM hack **Pokémon Inclement Emerald**.
+Cubed Calcs (formerly Inclement Calc) is an unofficial, non-commercial fan tool with calculators for ROM hacks:
+**Pokémon Inclement Emerald** and **Pokémon Unbound**.
 
 ## Inclement Emerald
 
@@ -25,8 +26,21 @@ from it:
   `npm run data:build` extracts the facts from them. The published page includes that extracted data so it can
   calculate.
 
-If you are an author of Inclement Emerald or of the projects above and want something changed, credited
+If you are an author of one of these games or of the projects they build on and want something changed, credited
 differently or removed, please open an issue.
+
+## Pokémon Unbound
+
+- **Pokémon Unbound** by **Skeli** (Skeli789).
+- It runs on Skeli's **Complete Fire Red Upgrade**: <https://github.com/Skeli789/Complete-Fire-Red-Upgrade>
+  (commit `b637a27`), and **Dynamic Pokémon Expansion**, its `Unbound` branch:
+  <https://github.com/Skeli789/Dynamic-Pokemon-Expansion/tree/Unbound> (commit `fe058e0`).
+- Trainer teams come from the community **Pokémon Unbound 2.1.1.1 Trainers Documentation** (by Gale Emm, with
+  SevenK, Skeli and others), since the teams are in the game, not in those repositories.
+
+Neither repository has a licence file, so, as for Inclement, this project copies no files and no code from them:
+the damage formula and AI are our own code following the rules read from that source, and the data is extracted
+on your machine (`scripts/download-unbound.sh`, `npm run data:unbound`) into the git-ignored `data-source/`.
 
 ## Code
 

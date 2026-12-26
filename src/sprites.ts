@@ -1,7 +1,7 @@
 // Pokémon sprites, loaded at runtime from Pokémon Showdown's sprite server (none are kept in this repo).
 // Showdown names files by its own ids: "rattata-alola", "rotom-wash", "darmanitan-galarzen", "charizard-megax".
 
-import { species } from "./data/inclement.ts";
+import { species } from "./game.ts";
 
 const BASE = "https://play.pokemonshowdown.com/sprites/gen5/";
 

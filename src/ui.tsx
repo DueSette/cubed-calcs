@@ -1,6 +1,6 @@
 // Small shared UI pieces.
 
-import { species } from "./data/inclement.ts";
+import { species } from "./game.ts";
 
 export const speciesLabel = (k: string) => {
   const s = species[k];
@@ -21,9 +21,9 @@ export function Segmented(props: { value: string; options: { value: string; labe
   );
 }
 
-export function Toggle(props: { label: string; value: boolean; onChange: (v: boolean) => void }) {
+export function Toggle(props: { label: string; value: boolean; onChange: (v: boolean) => void; title?: string }) {
   return (
-    <button className={`seg ${props.value ? "on" : ""}`} onClick={() => props.onChange(!props.value)}>
+    <button className={`seg ${props.value ? "on" : ""}`} title={props.title} onClick={() => props.onChange(!props.value)}>
       {props.label}
     </button>
   );

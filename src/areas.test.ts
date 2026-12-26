@@ -1,3 +1,4 @@
+import "./games/use-inclement.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { areas, trainerSpot } from "./data/inclement.ts";

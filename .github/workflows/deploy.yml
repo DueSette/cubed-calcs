@@ -22,6 +22,8 @@ jobs:
       - run: npm ci
       - run: npm run data:download
       - run: npm run data:build
+      - run: sh scripts/download-unbound.sh
+      - run: npm run data:unbound
       - run: npm test
       - run: npm run build
       - uses: actions/upload-pages-artifact@v3

@@ -61,6 +61,8 @@ export interface Battler {
   leechFrom?: { hp: number; liquidOoze: boolean };
   aquaRing?: boolean; // STATUS3_AQUA_RING
   cursed?: boolean; // STATUS2_CURSED (end-of-turn damage only)
+  /** Hit by Electrify this turn: its move becomes Electric (Unbound / CFRU engine only). */
+  electrified?: boolean;
 }
 
 export interface Side {
@@ -76,6 +78,8 @@ export interface Side {
   toxicSpikes?: number; // 0-2 layers
   stealthRock?: boolean;
   stickyWeb?: boolean;
+  /** G-Max Steelsurge: steel spikes, hurt like Stealth Rock but by Steel effectiveness (Unbound / CFRU engine only). */
+  steelsurge?: boolean;
 }
 
 export type WeatherKind = "none" | "rain" | "sun" | "sand" | "hail" | "strongWinds";
@@ -96,6 +100,10 @@ export interface Field {
   doubles?: boolean;
   /** Inverse battle: the type chart is turned around (Fire beats Water, immunities become weaknesses). */
   inverse?: boolean;
+  /** Unbound / CFRU engine only: fog (a weather of its own there; keep `weather` "none"), Water Sport, Mud Sport. */
+  fog?: boolean;
+  waterSport?: boolean;
+  mudSport?: boolean;
 }
 
 /** Things that depend on the turn order or earlier turns. All default to "no". */
@@ -136,6 +144,8 @@ export interface MoveContext {
   formulaOnly?: boolean;
   /** CalculateMoveDamage's fixedBasePower: skips CalcMoveBasePower and its modifiers. */
   fixedBasePower?: number;
+  /** Internal (Unbound / CFRU engine): the second, weaker hit of Parental Bond. */
+  parentalBondSecondHit?: boolean;
 }
 
 export interface Battle {

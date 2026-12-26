@@ -2,13 +2,12 @@
 // each choice.
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { moves, trainers } from "./data/inclement.ts";
+import { calcStats, currentDifficulty, game, info, moves, trainers } from "./game.ts";
 import type { AiChoice, TurnPrediction } from "./ai/main.ts";
 import type { Scenario, ScenarioMon } from "./ai/scenario.ts";
 import type { AiRequest, AiResponse, Replacement } from "./ai/worker.ts";
 import { Sprite } from "./BoxPanel.tsx";
 import type { Side } from "./engine/battle.ts";
-import { calcStats } from "./engine/stats.ts";
 import type { Setup } from "./App.tsx";
 import { Segmented, Toggle, speciesLabel } from "./ui.tsx";
 
@@ -155,6 +154,7 @@ export function AiPanel(props: AiPanelProps) {
     playerSlots.forEach((p, i) => (disabled[i * 2] = dis(p)));
     for (let slot = 0; slot < nSlots; slot++) disabled[slot * 2 + 1] = dis(props.enemyOnField[slot]);
     const sc: Scenario = {
+      difficulty: currentDifficulty.toLowerCase(),
       doubles: props.doubles,
       player: props.ally && props.doubles
         ? (() => {
@@ -182,7 +182,11 @@ export function AiPanel(props: AiPanelProps) {
   const worker = useRef<Worker | null>(null);
   const lastId = useRef(0);
   useEffect(() => {
-    const w = new Worker(new URL("./ai/worker.ts", import.meta.url), { type: "module" });
+    const w = game.createAiWorker();
+    if (!w) {
+      setResult({ error: `The ${game.info.short} AI isn't in yet: damage only for now.`, busy: false });
+      return;
+    }
     w.onmessage = (e: MessageEvent<AiResponse>) => {
       if (e.data.id !== lastId.current) return;
       setResult(e.data.ok ? { prediction: e.data.prediction, replacement: e.data.replacement, busy: false } : { error: e.data.error, busy: false });
@@ -276,7 +280,7 @@ export function AiPanel(props: AiPanelProps) {
                   })}
                 </div>
               )}
-              <div className="muted small">Inclement's choice after a faint, against the Pokémon you have on the field now.</div>
+              <div className="muted small">{info.short}'s choice after a faint, against the Pokémon you have on the field now.</div>
             </div>
           )}
           <details>
@@ -304,6 +308,10 @@ export function AiPanel(props: AiPanelProps) {
       )}
 
       <h3>What the AI knows</h3>
+      {info.aiSeesSets && (
+        <p className="muted small">{info.short}'s AI reads your Pokémon's real moves, ability and item. It only goes by what it
+          has seen for the moves you've used, and for a resist berry, which it doesn't count until it has seen it (below Insane).</p>
+      )}
       <div className="toggles">
         <Toggle label="Its first turn out" value={firstTurn} onChange={setFirstTurn} />
       </div>
@@ -314,12 +322,13 @@ export function AiPanel(props: AiPanelProps) {
           <div key={i} className="know">
             <div className="know-title">Your {speciesLabel(pm.species)}</div>
             <div className="toggles">
-              <Toggle label="Ability seen" value={k.abilityKnown} onChange={(v) => setK(i, { abilityKnown: v })} />
-              <Toggle label="Item seen" value={k.itemKnown} onChange={(v) => setK(i, { itemKnown: v })} />
+              {!info.aiSeesSets && <Toggle label="Ability seen" value={k.abilityKnown} onChange={(v) => setK(i, { abilityKnown: v })} />}
+              <Toggle label="Item seen" value={k.itemKnown} onChange={(v) => setK(i, { itemKnown: v })}
+                title={info.aiSeesSets ? "Only matters for a resist berry, below Insane" : undefined} />
             </div>
             {own.length > 0 && (
               <div className="toggles">
-                <span className="muted small">Moves seen:</span>
+                <span className="muted small">{info.aiSeesSets ? "Moves it has seen you use:" : "Moves seen:"}</span>
                 {own.map((m) => (
                   <Toggle key={m} label={moveName(m)} value={k.seen.includes(m)}
                     onChange={(v) => setK(i, { seen: v ? [...k.seen, m] : k.seen.filter((x) => x !== m) })} />
@@ -345,7 +354,7 @@ export function AiPanel(props: AiPanelProps) {
       })}
       <p className="muted small">
         AI flags{tB ? ` (${t?.name} and ${tB.name} together, as the game does)` : ""}: {flagNames.map((f) => f.replace("AI_FLAG_", "").toLowerCase().replaceAll("_", " ")).join(", ")}.
-        No Inclement trainer carries bag items, so the AI never uses Potions or X items.
+        {info.id === "inclement" && "No Inclement trainer carries bag items, so the AI never uses Potions or X items."}
       </p>
     </section>
   );

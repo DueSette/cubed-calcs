@@ -1,3 +1,4 @@
+import "./games/use-inclement.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { species, moves, items } from "./data/inclement.ts";

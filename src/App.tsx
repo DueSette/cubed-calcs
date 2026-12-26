@@ -1,6 +1,19 @@
-import { moveEffects } from "./moveEffects";
 import { Fragment, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import {
+  battleSpeed,
+  calcStats,
+  abilityName,
+  game,
+  resolveId,
+  sameId,
+  setCurrentDifficulty,
+  calculateDamage,
+  endOfTurn,
+  entryHazardDamage,
+  info,
+  koSummary,
+  listText,
+  storageKey,
   abilities,
   areas,
   items,
@@ -12,13 +25,10 @@ import {
   trainers,
   type Stats,
   type TrainerMon,
-} from "./data/inclement.ts";
-import { battleSpeed, calculateDamage, type DamageResult } from "./engine/damage.ts";
-import { koSummary, listText } from "./engine/ko.ts";
-import { entryHazardDamage } from "./engine/hazards.ts";
-import { endOfTurn } from "./engine/residual.ts";
-import { calcStats } from "./engine/stats.ts";
+} from "./game.ts";
+import type { DamageResult } from "./engine/damage.ts";
 import { AiPanel } from "./AiPanel.tsx";
+import { GameSwitcher } from "./GameSwitcher.tsx";
 import { InfoButton } from "./InfoPanel.tsx";
 import { FieldScene } from "./FieldScene.tsx";
 import { BoxPanel, Sprite, PARTY_SIZE, loadBox, newId, plannedOf, saveBox, type BoxEntry, type DefenseScore } from "./BoxPanel.tsx";
@@ -81,7 +91,7 @@ const trainerOptions = Object.keys(trainers)
 // Search words for each trainer: name, class and id, lower case. A query matches when every query word starts some word.
 // Each team Pokémon gets its own words too, so typing a Pokémon finds the trainers who use it.
 const searchWords = (text: string) => text.toLowerCase().split(/[^a-z0-9&é]+/).filter(Boolean);
-const trainerSearch = trainerOptions.map((o) => {
+const trainerSearchAll = trainerOptions.map((o) => {
   const t = trainers[o.value];
   const words = searchWords(`${t.name} ${t.class} ${o.value.replace("TRAINER_", "").replace(/_/g, " ")}`);
   const mons = [...new Set(t.party.map((m) => m.species))].map((sp) => ({ species: sp, words: searchWords(speciesLabel(sp)) }));
@@ -89,8 +99,8 @@ const trainerSearch = trainerOptions.map((o) => {
 });
 
 /** area: set on an area's first trainer (the list shows the area's name above it); spot: its place on the way. */
-type TrainerHit = (typeof trainerSearch)[number] & { hits?: string[]; area?: string; spot?: number };
-const trainerByKey = new Map(trainerSearch.map((o) => [o.value, o]));
+type TrainerHit = (typeof trainerSearchAll)[number] & { hits?: string[]; area?: string; spot?: number };
+const trainerByKey = new Map(trainerSearchAll.map((o) => [o.value, o]));
 const areaSearch = areas.map((a) => ({ ...a, words: searchWords(a.name) }));
 
 // ---------- Your rival's version ----------
@@ -104,7 +114,7 @@ const STARTER_LINES: Record<Starter, RegExp> = {
   TORCHIC: /^SPECIES_(TORCHIC|COMBUSKEN|BLAZIKEN)(_|$)/,
   MUDKIP: /^SPECIES_(MUDKIP|MARSHTOMP|SWAMPERT)(_|$)/,
 };
-const RIVAL_KEY = "inclement-calc.settings.rival";
+const RIVAL_KEY = storageKey("settings.rival");
 const loadRivalPref = (): RivalPref => { try { return JSON.parse(localStorage.getItem(RIVAL_KEY) ?? "{}"); } catch { return {}; } };
 /** Remember the version you chose (in the search, or from NuzDiary): the arrows and area lists follow it. */
 function rememberRival(key: string) {
@@ -131,8 +141,12 @@ function yourVersionFirst(ids: string[], pref: RivalPref): string[] {
 
 /** Areas the query names first, each area's trainers in walking order; then trainers by name, class or id;
  *  then trainers with a matching Pokémon in their team (hits: which ones). */
-function findTrainers(query: string, pref: RivalPref = {}, limit = 150): TrainerHit[] {
+function findTrainers(query: string, pref: RivalPref = {}, difficulty?: string, limit = 150): TrainerHit[] {
   const q = searchWords(query);
+  // A game with one team per difficulty lists only the current difficulty's (and the teams shared by all).
+  const d = difficulty?.toLowerCase();
+  const shown = (k: string) => !info.teamsPerDifficulty || !d || !trainers[k].difficulty || trainers[k].difficulty === "all" || trainers[k].difficulty === d;
+  const trainerSearch = trainerSearchAll.filter((o) => shown(o.value));
   if (!q.length) return trainerSearch.slice(0, limit);
   const matches = (words: string[]) => q.every((w) => words.some((x) => x.startsWith(w)));
   const inAreas: TrainerHit[] = [];
@@ -142,7 +156,7 @@ function findTrainers(query: string, pref: RivalPref = {}, limit = 150): Trainer
     let first = true;
     a.spots.forEach((ids, spot) => yourVersionFirst(ids, pref).forEach((k) => {
       const o = trainerByKey.get(k);
-      if (!o) return;
+      if (!o || !shown(k)) return;
       inAreas.push({ ...o, area: first ? a.name : undefined, spot: spot + 1 });
       first = false;
     }));
@@ -152,7 +166,8 @@ function findTrainers(query: string, pref: RivalPref = {}, limit = 150): Trainer
     .filter((o) => !listed.has(o.value) && matches(o.words))
     // Best first: name is the query, name starts with it, then the rest alphabetically.
     .map((o) => ({ o, rank: o.name === q.join(" ") ? 0 : o.name.startsWith(q[0]) ? 1 : 2 }))
-    .sort((a, b) => a.rank - b.rank || a.o.label.localeCompare(b.o.label))
+    // Unbound: ties in the doc's order (the gym fight before its Battleground rematch); Inclement: alphabetically.
+    .sort((a, b) => a.rank - b.rank || (info.teamsPerDifficulty ? trainers[a.o.value].id - trainers[b.o.value].id : a.o.label.localeCompare(b.o.label)))
     .map((x) => x.o);
   const named = new Set(byName.map((o) => o.value));
   const byMon: TrainerHit[] = [];
@@ -173,14 +188,14 @@ function trainerNeighbours(key: string, pref: RivalPref = {}) {
   return { area: a.name, spot: at.spot, count: a.spots.length, prev: pick(at.spot - 1), next: pick(at.spot + 1) };
 }
 
-function TrainerSearch({ value, onChange, placeholder, rival }: {
-  value: string; onChange: (k: string) => void; placeholder?: string;
+function TrainerSearch({ value, onChange, placeholder, rival, difficulty }: {
+  value: string; onChange: (k: string) => void; placeholder?: string; difficulty?: string;
   /** Your rival version, listed first at its spot. */
   rival?: RivalPref;
 }) {
   const [query, setQuery] = useState<string | null>(null); // null = not searching: show the chosen trainer
   const [hi, setHi] = useState(0);
-  const results = query === null ? [] : findTrainers(query, rival);
+  const results = query === null ? [] : findTrainers(query, rival, difficulty);
   const current = trainerOptions.find((o) => o.value === value)?.label ?? "";
   const pick = (k: string) => { onChange(k); setQuery(null); (document.activeElement as HTMLElement | null)?.blur(); };
   return (
@@ -281,7 +296,7 @@ function fromImported(m: ImportedMon): Setup {
 }
 
 function defaultSetup(sp: string, moveList: string[] = []): Setup {
-  const m = [...moveList];
+  const m = moveList.map((x) => (x ? resolveId(moves, x) : x));
   while (m.length < 4) m.push("");
   return {
     species: sp,
@@ -309,10 +324,15 @@ function buildEnemyParty(trainer: string, partner: string | undefined, playerLev
   return { party: [...a, ...own(partner, 3)], split: a.length };
 }
 
+/** A trainer's Pokémon at this level: its species, level and moves as the game builds them. */
+const trainerMonAt = (mon: TrainerMon, playerLevel: number) =>
+  game.data.trainerMonAt?.(mon, playerLevel) ?? { species: mon.species, level: trainerMonLevel(mon, playerLevel), moves: mon.moves };
+
 function fromTrainerMon(mon: TrainerMon, playerLevel: number, evsOn: boolean, party: TrainerMon[]): Setup {
+  const at = trainerMonAt(mon, playerLevel);
   return {
-    ...defaultSetup(mon.species, mon.moves),
-    level: trainerMonLevel(mon, playerLevel),
+    ...defaultSetup(at.species, at.moves),
+    level: at.level,
     nature: mon.nature ?? "Hardy",
     ability: mon.ability,
     item: mon.item ?? "",
@@ -347,84 +367,8 @@ function toBattler(s: Setup): Battler {
 function seedFrom(seeded: Setup): Battler["leechFrom"] {
   if (!seeded.leechSeeded) return undefined;
   const b = toBattler(seeded);
-  if (b.ability === "ABILITY_MAGIC_GUARD") return undefined;
-  return { hp: Math.max(1, Math.floor(b.stats.hp / 8)), liquidOoze: b.ability === "ABILITY_LIQUID_OOZE" };
-}
-
-/** HP a draining move gives back (Cmd_setdrainedhp: argument % of the HP dealt, else half; Big Root ×1.5).
- * Returns [min, max] healed, negative with Liquid Ooze, or null for other moves. */
-function drainOf(move: string, r: DamageResult | null, attacker: Battler, defender: Battler): [number, number] | null {
-  const m = moves[move];
-  if (!r || !r.rolls.length || (m.effect !== "EFFECT_ABSORB" && m.effect !== "EFFECT_DREAM_EATER")) return null;
-  const bigRoot = attacker.item && !attacker.embargo && items[attacker.item]?.holdEffect === "HOLD_EFFECT_BIG_ROOT";
-  const heal = (dmg: number) => {
-    const dealt = Math.min(dmg, defender.hp);
-    const pct = typeof m.argument === "number" ? m.argument : 0;
-    let h = Math.max(1, pct ? Math.floor((dealt * pct) / 100) : Math.floor(dealt / 2));
-    if (bigRoot) h = Math.floor((h * 3) / 2);
-    return Math.max(1, h);
-  };
-  const sign = defender.ability === "ABILITY_LIQUID_OOZE" ? -1 : 1;
-  return [sign * heal(r.rolls[0]), sign * heal(r.rolls[r.rolls.length - 1])];
-}
-
-/** HP the attacker loses or gets back after a hit, apart from draining: a short label, [min, max] HP
- * (negative = lost) and a tooltip. Order as in Cmd_moveend: recoil (MOVEEND_RECOIL), then Life Orb or Shell Bell. */
-interface SelfHp { label: string; hp: [number, number]; title: string }
-function selfHpOf(move: string, r: DamageResult | null, attacker: Battler, defender: Battler, magicRoom: boolean): SelfHp[] {
-  const m = moves[move];
-  const out: SelfHp[] = [];
-  const max = attacker.stats.hp;
-  const abil = attacker.gastroAcid ? "ABILITY_NONE" : attacker.ability;
-  // Mind Blown costs half the user's max HP whether it hits or not (manipulatedamage DMG_1_2_ATTACKER_HP, no Magic Guard check).
-  if (m.effect === "EFFECT_MIND_BLOWN") {
-    const h = Math.floor(max / 2);
-    out.push({ label: "costs", hp: [-h, -h], title: `Costs ${h} of ${max} HP (half its max HP), even if it misses. Magic Guard doesn't stop it in Inclement` });
-  }
-  const dealt = !!r && r.rolls.length > 0 && r.effectiveness > 0 && !r.disguise;
-  if (!dealt) return out;
-  // HP the target actually loses: capped by its HP left, Sturdy / Focus Sash keep it at 1.
-  const lost = (dmg: number) => {
-    const cap = r!.hangsOn && defender.hp === defender.stats.hp ? defender.hp - 1 : defender.hp;
-    return Math.max(0, Math.min(dmg, cap));
-  };
-  const lo = r!.rolls[0], hi = r!.rolls[r!.rolls.length - 1];
-  // Recoil: a share of the HP dealt (gBattleScripting.savedDmg), at least 1. Rock Head stops it, except for Struggle
-  // (1/4 of max HP). Magic Guard doesn't stop recoil in Inclement (BattleScript_MoveEffectRecoil has no check).
-  const share = ({ EFFECT_RECOIL_25: 4, EFFECT_RECOIL_33: 3, EFFECT_RECOIL_33_STATUS: 3, EFFECT_RECOIL_50: 2 } as Record<string, number>)[m.effect];
-  let recoil: [number, number] = [0, 0];
-  if (m.effect === "EFFECT_RECOIL_HP_25") {
-    const h = Math.max(1, Math.floor(max / 4));
-    recoil = [h, h];
-    out.push({ label: "recoil", hp: [-h, -h], title: `Recoil: ${h} of ${max} HP (a quarter of its max HP; Rock Head doesn't stop it)` });
-  } else if (share && abil !== "ABILITY_ROCK_HEAD") {
-    recoil = [Math.max(1, Math.floor(lost(lo) / share)), Math.max(1, Math.floor(lost(hi) / share))];
-    out.push({ label: "recoil", hp: [-recoil[0], -recoil[1]],
-      title: `Recoil: ${recoil[0]}–${recoil[1]} of ${max} HP (1/${share} of the HP it takes off, which is capped by the target's HP left).`
-        + (abil === "ABILITY_MAGIC_GUARD" ? " Magic Guard doesn't stop recoil in Inclement" : " Rock Head would stop it") });
-  }
-  // Life Orb / Shell Bell (ITEMEFFECT_LIFEORB_SHELLBELL): not with Sheer Force on a move it boosts, nor without the item's effect.
-  const hold = attacker.embargo || magicRoom || abil === "ABILITY_KLUTZ" ? "" : (attacker.item && items[attacker.item]?.holdEffect) || "";
-  const sheerForce = abil === "ABILITY_SHEER_FORCE" && m.flags.includes("FLAG_SHEER_FORCE_BOOST");
-  if (sheerForce || attacker.hp <= 0) return out;
-  if (hold === "HOLD_EFFECT_LIFE_ORB" && abil !== "ABILITY_MAGIC_GUARD") {
-    const h = Math.max(1, Math.floor(max / 10));
-    out.push({ label: "Life Orb", hp: [-h, -h], title: `Life Orb: loses ${h} of ${max} HP (a tenth of its max HP) after hitting` });
-  } else if (hold === "HOLD_EFFECT_SHELL_BELL") {
-    // Inclement's Shell Bell heals a third of the HP the holder is missing (after recoil), not a share of the damage.
-    // No heal at full HP or if the recoil made it faint.
-    // A draining move heals first (during the move), so Shell Bell works on what's still missing after that.
-    const drain = drainOf(move, r, attacker, defender) ?? [0, 0];
-    const heal = (rec: number, dr: number) => {
-      const hp = Math.min(max, attacker.hp + dr) - rec;
-      if (hp <= 0 || hp >= max) return 0;
-      return Math.max(1, Math.floor((max - hp) / 3));
-    };
-    const a = heal(recoil[0], drain[0]), b = heal(recoil[1], drain[1]);
-    if (a || b) out.push({ label: "Shell Bell", hp: [Math.min(a, b), Math.max(a, b)],
-      title: `Shell Bell: heals ${Math.min(a, b)}${a !== b ? `–${Math.max(a, b)}` : ""} of ${max} HP. In Inclement it heals a third of the HP it's missing${recoil[1] ? " (after recoil)" : drain[1] > 0 ? " (after the drain heals)" : ""}, not a share of the damage` });
-  }
-  return out;
+  if (sameId(b.ability, "ABILITY_MAGIC_GUARD")) return undefined;
+  return { hp: Math.max(1, Math.floor(b.stats.hp / 8)), liquidOoze: sameId(b.ability, "ABILITY_LIQUID_OOZE") };
 }
 
 // ---------- A side: two slots (B only in doubles) and its field conditions ----------
@@ -443,7 +387,7 @@ interface SideState {
 }
 
 /** Set when the opponent came from a trainer: the AI needs the whole party. */
-const SETTINGS_KEY = "inclement-calc.settings.";
+const SETTINGS_KEY = storageKey("settings.");
 
 interface EnemyTrainer {
   trainer: string;
@@ -488,15 +432,19 @@ export default function App() {
   const starter = useMemo(() => boxStarter(box), [box]);
   const aiDebug = useRef<unknown>(null);
   // Settings, remembered in this browser.
-  const [difficulty, setDifficultyOnly] = useState(() => localStorage.getItem(SETTINGS_KEY + "difficulty") ?? "Hard");
+  const [difficulty, setDifficultyOnly] = useState(() => {
+    const d = localStorage.getItem(SETTINGS_KEY + "difficulty");
+    return d && info.difficulties.includes(d) ? d : info.defaultDifficulty;
+  });
   const [trainerEvs, setTrainerEvs] = useState(() => localStorage.getItem(SETTINGS_KEY + "trainerEvs") !== "off");
   useEffect(() => {
     localStorage.setItem(SETTINGS_KEY + "difficulty", difficulty);
     localStorage.setItem(SETTINGS_KEY + "trainerEvs", trainerEvs ? "on" : "off");
   }, [difficulty, trainerEvs]);
-  /** Inclement gives trainer Pokémon their EVs on Hard and Challenge, not on Normal: a new difficulty sets the EV
-   *  switch. The same difficulty again (every NuzDiary link or save import repeats it) keeps what you chose. */
-  const evsFor = (d: string) => (d === difficulty ? trainerEvs : d !== "Normal");
+  /** A new difficulty sets the EV switch (Inclement leaves trainers' EVs out on Normal). The same difficulty again
+   *  (every NuzDiary link or save import repeats it) keeps what you chose. */
+  setCurrentDifficulty(difficulty);
+  const evsFor = (d: string) => (d === difficulty ? trainerEvs : info.evsOnDifficulty(d));
   const setDifficulty = (d: string) => {
     setTrainerEvs(evsFor(d));
     setDifficultyOnly(d);
@@ -507,7 +455,8 @@ export default function App() {
   // (it can still be typed in by hand).
   const teamTop = plannedOf(box).reduce((top, e) => Math.max(top, e.setup.level), 0);
   useEffect(() => { if (teamTop > 0) setPlayerLevel(teamTop); }, [teamTop]);
-  const [trainerKey, setTrainerKey] = useState("TRAINER_ROXANNE_1");
+  // The first trainer in the game's data (Inclement: Roxanne; Unbound: Mirskle on Insane).
+  const [trainerKey, setTrainerKey] = useState(() => (trainers.TRAINER_ROXANNE_1 ? "TRAINER_ROXANNE_1" : Object.keys(trainers)[0]));
   const boxRef = useRef(box);
   boxRef.current = box;
   // Opened from NuzDiary (#nuzdiary=...): the import prompt, when one is needed.
@@ -533,7 +482,6 @@ export default function App() {
       if (pick) setAllyTrainer(pick, level, evsOn);
       return;
     }
-    dropAutoAlly(key);
     dropAutoAlly(key);
     if (t.double && party.length >= 2) {
       setDoubles(true);
@@ -773,7 +721,7 @@ export default function App() {
       }) as [Setup, Setup];
       return { ...st, slots };
     });
-  }, [trainerEvs, playerLevel]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [trainerEvs, playerLevel, difficulty]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Your partner's Pokémon level up with you too: rebuild them, keeping the HP, status and boosts of the one out.
   useEffect(() => {
@@ -785,7 +733,25 @@ export default function App() {
       if (!fresh || fresh.species !== s.species) return st;
       return { ...st, slots: [st.slots[0], { ...fresh, hpPercent: s.hpPercent, status: s.status, stages: s.stages }] };
     });
-  }, [trainerEvs, playerLevel]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [trainerEvs, playerLevel, difficulty]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // One team per difficulty (Unbound): a new difficulty loads the same trainer's team for it (MIRSKLE_INSANE →
+  // MIRSKLE_EXPERT), if it has one.
+  useEffect(() => {
+    if (!info.teamsPerDifficulty) return;
+    const siblingOf = (key: string | undefined) => {
+      const t = key ? trainers[key] : undefined;
+      if (!key || !t?.difficulty || t.difficulty === "all" || t.difficulty === difficulty.toLowerCase()) return undefined;
+      const sib = key.replace(new RegExp(`_${t.difficulty.toUpperCase()}$`), `_${difficulty.toUpperCase()}`);
+      return sib !== key && trainers[sib] ? sib : undefined;
+    };
+    const fight = siblingOf(trainerKeyRef.current);
+    if (fight) openFight(fight, playerLevel, trainerEvs);
+    else {
+      const picked = siblingOf(trainerKey);
+      if (picked) setTrainerKey(picked);
+    }
+  }, [difficulty]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const loadFromBox = (e: BoxEntry) => updateSlot("player", pSel, { ...e.setup, boxId: e.id });
   const saveCurrent = () => {
@@ -891,11 +857,11 @@ export default function App() {
   return (
     <main>
       <header className="topbar">
-        <h1>Inclement Emerald Calc</h1>
-        <span className="muted">Damage and AI from Inclement Emerald's own source (v1.13)</span>
+        <GameSwitcher />
+        <span className="muted">{info.tagline}</span>
         <InfoButton />
         <DebugButton getState={() => ({
-          app: "inclement-calc", at: new Date().toISOString(),
+          app: "cubed-calcs", game: info.id, at: new Date().toISOString(),
           doubles, weather, weatherSource, terrain, rooms, playerLevel, difficulty, trainerEvs, trainerKey,
           player, enemy, enemyTrainer, planned: plannedOf(box).map((e) => ({ id: e.id, setup: e.setup })),
           ai: aiDebug.current,
@@ -1011,11 +977,20 @@ const SITUATIONAL: Record<string, Situational> = {
   EFFECT_FURY_CUTTER: { tell: "at full power (4th hit in a row)", ctx: { furyCutterCount: 4 } },
   EFFECT_ROLLOUT: { tell: "on the 5th hit", ctx: { rolloutHit: 5 } },
 };
+/** Games that check these by move rather than by effect (Unbound): move id without underscores → SITUATIONAL key. */
+const SITUATIONAL_BY_MOVE: Record<string, string> = {
+  MOVEPAYBACK: "EFFECT_PAYBACK", MOVEBOLTBEAK: "EFFECT_BOLT_BEAK", MOVEFISHIOUSREND: "EFFECT_BOLT_BEAK",
+  MOVEREVENGE: "EFFECT_REVENGE", MOVEAVALANCHE: "EFFECT_REVENGE", MOVEPURSUIT: "EFFECT_PURSUIT",
+  MOVEASSURANCE: "EFFECT_ASSURANCE", MOVERETALIATE: "EFFECT_RETALIATE", MOVESTOMPINGTANTRUM: "EFFECT_STOMPING_TANTRUM",
+  MOVELASHOUT: "EFFECT_LASH_OUT", MOVEECHOEDVOICE: "EFFECT_ECHOED_VOICE", MOVEFURYCUTTER: "EFFECT_FURY_CUTTER",
+  MOVEROLLOUT: "EFFECT_ROLLOUT", MOVEICEBALL: "EFFECT_ROLLOUT",
+};
 function situationalFor(move: string, ability: string): Situational | null {
   const m = moves[move];
   if (!m || m.power === 0) return null;
-  if (SITUATIONAL[m.effect]) return SITUATIONAL[m.effect];
-  if (ability === "ABILITY_ANALYTIC" && move !== "MOVE_FUTURE_SIGHT" && move !== "MOVE_DOOM_DESIRE")
+  const s = SITUATIONAL[m.effect] ?? SITUATIONAL[SITUATIONAL_BY_MOVE[move.replace(/_/g, "")]];
+  if (s) return s;
+  if (sameId(ability, "ABILITY_ANALYTIC") && !sameId(move, "MOVE_FUTURE_SIGHT") && !sameId(move, "MOVE_DOOM_DESIRE"))
     return { tell: "with Analytic, if it moves last", ctx: { movesLast: true }, order: "last" };
   return null;
 }
@@ -1064,24 +1039,6 @@ function TypeTag({ type }: { type: string }) {
 /** The HP percent that gives exactly this HP (HP is floor(max × percent / 100)). */
 const hpToPercent = (hp: number, max: number) => (hp >= max ? 100 : ((hp + 0.5) * 100) / max);
 
-const TRIAGE_EFFECTS = new Set(["EFFECT_RESTORE_HP", "EFFECT_REST", "EFFECT_MORNING_SUN", "EFFECT_MOONLIGHT", "EFFECT_SYNTHESIS",
-  "EFFECT_HEAL_PULSE", "EFFECT_HEALING_WISH", "EFFECT_SWALLOW", "EFFECT_WISH", "EFFECT_SOFTBOILED", "EFFECT_ABSORB", "EFFECT_ROOST"]);
-
-/** The move's priority for this Pokémon, and what raised it (GetMovePriority: only the first rule that applies counts). */
-function movePriority(b: Battler, move: string, terrain: Terrain): { priority: number; why?: string } {
-  const mv = moves[move];
-  const base = mv.priority;
-  const types = b.types ?? species[b.species]?.types ?? [];
-  // Gale Wings has no full-HP condition in Inclement (B_GALE_WINGS is GEN_6).
-  if (b.ability === "ABILITY_GALE_WINGS" && mv.type === "Flying") return { priority: base + 1, why: "Gale Wings" };
-  if (b.ability === "ABILITY_PRANKSTER" && mv.category === "Status") return { priority: base + 1, why: "Prankster" };
-  if (mv.effect === "EFFECT_GRASSY_GLIDE" && terrain === "grassy" && !types.includes("Flying")
-    && b.ability !== "ABILITY_LEVITATE" && b.item !== "ITEM_AIR_BALLOON") return { priority: base + 1, why: "Grassy Terrain" };
-  if (b.ability === "ABILITY_TRIAGE") return TRIAGE_EFFECTS.has(mv.effect) ? { priority: base + 3, why: "Triage" } : { priority: base };
-  if (b.ability === "ABILITY_BLITZ_BOXER" && mv.flags.includes("FLAG_IRON_FIST_BOOST")) return { priority: base + 1, why: "Blitz Boxer" };
-  return { priority: base };
-}
-
 /** Why this move can't be picked right now ("" if it can): Disabled, or Encored into another move. */
 function lockReason(s: Setup, m: string): string {
   if (!m) return "";
@@ -1100,7 +1057,7 @@ function moveReach(m: string): { label: string; cls: string; title: string } | n
     case "MOVE_TARGET_FOES_AND_ALLY":
       return { label: "all 3", cls: "all", title: `Hits both foes and your partner too${dmg ? ". The damage shown has the ×0.75 for hitting more than one" : ""}` };
     case "MOVE_TARGET_RANDOM":
-      return { label: "random", cls: "random", title: m === "MOVE_UPROAR"
+      return { label: "random", cls: "random", title: sameId(m, "MOVE_UPROAR")
         ? "Picks a random foe each turn, for 3 turns"
         : "Picks a random foe each turn while you're locked into it (2–3 turns), then confuses you" };
     default:
@@ -1137,7 +1094,7 @@ function MoveButtons(props: {
             style={m ? ({ "--type": `var(--t-${moves[m].type.toLowerCase()})` } as CSSProperties) : undefined}>
             <span className="move-name">{m ? moves[m].name : "(No Move)"}</span>
             {m && (() => {
-              const { priority, why } = movePriority(props.attacker, m, props.terrain);
+              const { priority, why } = game.rules.movePriority(props.attacker, m, props.terrain);
               return priority !== 0 && (
                 <span className={`move-prio${priority > 0 ? "" : " neg"}`}
                   title={`Priority ${priority > 0 ? "+" : ""}${priority}${why ? ` (${moves[m].priority > 0 ? "+" : ""}${moves[m].priority} raised by ${why})` : ""}: ${priority > 0 ? "goes before moves of lower priority" : "goes after moves of higher priority"}, whatever the Speed`}>
@@ -1157,7 +1114,7 @@ function MoveButtons(props: {
               const pc = (x: number) => `${Math.round(x * 100)}%`;
               return (
                 <select className="hits-sel" value={t.count} onChange={(e) => props.onHits(i, Number(e.target.value) === 3 ? null : Number(e.target.value))}
-                  title={`How many hits to count (powers ${t.powers.join(", ")} in Inclement: the power rises 20 per hit). `
+                  title={`How many hits to count (powers ${t.powers.join(", ")}). `
                     + (t.sure ? "Skill Link / No Guard: all 3 hits land." : `Each hit after the first checks accuracy again and a miss ends the move: once the first hit lands, 1 hit ${pc(t.odds[0])}, 2 hits ${pc(t.odds[1])}, 3 hits ${pc(t.odds[2])} (base accuracy)`)}>
                   {[1, 2, 3].map((n) => <option key={n} value={n}>×{n}</option>)}
                 </select>
@@ -1165,7 +1122,7 @@ function MoveButtons(props: {
             })()}
             {m && props.results[i]?.hits && props.results[i]!.rolls.length > 0 && (() => {
               const r = props.results[i]!;
-              const skillLink = !props.attacker.gastroAcid && props.attacker.ability === "ABILITY_SKILL_LINK";
+              const skillLink = !props.attacker.gastroAcid && sameId(props.attacker.ability, "ABILITY_SKILL_LINK");
               if (moves[m].effect !== "EFFECT_MULTI_HIT" || skillLink) {
                 const n = r.hits![0].count;
                 return <span className="hits-fixed" title={`Hits ${n} times${skillLink ? " (Skill Link)" : ""}: the damage is for all ${n} hits`}>×{n}</span>;
@@ -1184,8 +1141,8 @@ function MoveButtons(props: {
               const max = props.attacker.stats.hp;
               const txt = (x: number) => `${pctOf(Math.abs(x), max)}`;
               const range = (d: [number, number]) => (d[0] === d[1] ? `${txt(d[0])}%` : `${txt(d[0])}–${txt(d[1])}%`);
-              const d = drainOf(m, props.results[i], props.attacker, props.defender);
-              const self = selfHpOf(m, props.results[i], props.attacker, props.defender, props.magicRoom);
+              const d = game.rules.drainOf(m, props.results[i], props.attacker, props.defender);
+              const self = game.rules.selfHpOf(m, props.results[i], props.attacker, props.defender, props.magicRoom);
               return (<>
                 {d && (
                   <span className={`drain${d[0] < 0 ? " ooze" : ""}`}
@@ -1198,7 +1155,7 @@ function MoveButtons(props: {
                     {" "}{x.label} {x.hp[1] < 0 ? "−" : "+"}{range(x.hp)}
                   </span>
                 ))}
-                {moveEffects(m, props.attacker, props.defender).map((f) => (
+                {game.rules.moveEffects(m, props.attacker, props.defender).map((f) => (
                   <span key={f.label} className={`move-fx fx-${f.kind}${f.self ? " self" : ""}${f.kind === "stat" ? (f.label.includes("▲") ? " up" : " down") : ""}`} title={f.title}>
                     {f.label}{f.chance !== null && <small>{f.chance}</small>}
                   </span>
@@ -1527,7 +1484,7 @@ function TrainerLoader({ onLoad, doubles, partner, split, setPartner, active, fa
     <div className="trainer">
       <div className="trainer-search-row">
         {nav && navButton(nav.prev, "‹", "Before")}
-        <TrainerSearch value={trainer} onChange={pickTrainer} rival={rival} />
+        <TrainerSearch value={trainer} onChange={pickTrainer} rival={rival} difficulty={difficulty} />
         {nav && navButton(nav.next, "›", "Next")}
       </div>
       {nav && <div className="muted small trainer-where">{nav.area} · trainer {nav.spot + 1} of {nav.count} on the way through</div>}
@@ -1537,10 +1494,10 @@ function TrainerLoader({ onLoad, doubles, partner, split, setPartner, active, fa
         </label>
         <label className="inline">Difficulty
           <select value={difficulty} onChange={(e) => setDifficulty(e.target.value)}>
-            {["Normal", "Hard", "Challenge", "Insanity"].map((v) => <option key={v}>{v}</option>)}
+            {info.difficulties.map((v) => <option key={v}>{v}</option>)}
           </select>
         </label>
-        <span title="EVs for everyone: trainers' preset spreads and your Pokémon's EVs. Inclement leaves them out on Normal difficulty.">
+        <span title={`EVs for everyone: trainers' preset spreads and your Pokémon's EVs.${info.id === "inclement" ? " Inclement leaves them out on Normal difficulty." : ""}`}>
           <Toggle label={trainerEvs ? "EVs on" : "EVs off"} value={trainerEvs} onChange={setTrainerEvs} />
         </span>
         {t.double && <span className="tag">double battle</span>}
@@ -1550,7 +1507,7 @@ function TrainerLoader({ onLoad, doubles, partner, split, setPartner, active, fa
           <span className="muted small" title="Two trainers fighting together (like Edwardo and Flint at Fortree's gym): each sends one Pokémon and brings up to 3">
             Partner trainer
           </span>
-          <TrainerSearch value={partner ?? ""} onChange={(k) => setPartner(k)} placeholder="Two-trainer battle? Search the partner" />
+          <TrainerSearch value={partner ?? ""} onChange={(k) => setPartner(k)} placeholder="Two-trainer battle? Search the partner" difficulty={difficulty} />
           {partner && <button className="icon" onClick={() => setPartner(null)} title="No partner">×</button>}
         </div>
       )}
@@ -1577,7 +1534,7 @@ function TrainerLoader({ onLoad, doubles, partner, split, setPartner, active, fa
                   {mon.item && <ItemIcon key={mon.item} item={mon.item} off={false} />}
                 </span>
                 <span>{speciesLabel(mon.species)}</span>
-                <span className="muted small">{out ? "On the field" : `Lv${trainerMonLevel(mon, playerLevel)}`}</span>
+                <span className="muted small">{out ? "On the field" : `Lv${trainerMonAt(mon, playerLevel).level}`}</span>
               </button>
               {canFaint && (
                 <button className="faint-btn" onClick={() => onToggleFainted(i)}
@@ -1658,7 +1615,7 @@ function ItemIcon({ item, off }: { item: string; off: boolean }) {
 
 // ---------- Notes ----------
 
-const NOTES_KEY = "inclement-calc.notes.v1";
+const NOTES_KEY = storageKey("notes.v1");
 const loadNotes = (): Record<string, string> => {
   try {
     const v = JSON.parse(localStorage.getItem(NOTES_KEY) ?? "{}");
@@ -1871,7 +1828,7 @@ function MonPanel(props: {
         <label>Ability
           <span className={`with-toggle${s.abilityOff ? " off" : ""}`}>
             <select value={s.ability} onChange={(e) => set("ability", e.target.value)}>
-              {[...slotAbilities.map((a) => ({ value: a, label: abilities[a].name })), ...abilityOptions.filter((o) => !slotAbilities.includes(o.value))]
+              {[...slotAbilities.map((a) => ({ value: a, label: abilityName(a, s.species) })), ...abilityOptions.filter((o) => !slotAbilities.includes(o.value))]
                 .map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
             </select>
             <button className={`seg onoff ${s.abilityOff ? "" : "on"}`} title="Turn the ability off (Gastro Acid, Neutralizing Gas...)"
@@ -1994,15 +1951,13 @@ function Footer() {
       <details id="credits">
         <summary>Credits and licences</summary>
         <ul>
-          <li>
-            <b>Pokémon Inclement Emerald</b> by BuffelSaft:{" "}
-            <a href="https://github.com/BuffelSaft/pokeemerald">source</a>,{" "}
-            <a href="https://www.pokecommunity.com/threads/457039">PokéCommunity thread</a> (with the hack's full credits).
-          </li>
-          <li>
-            Built on <a href="https://github.com/pret/pokeemerald">pret/pokeemerald</a> and{" "}
-            <a href="https://github.com/rh-hideout/pokeemerald-expansion">RHH pokeemerald-expansion</a>.
-          </li>
+          {info.credits.map((c) => (
+            <li key={c.title}>
+              <b>{c.title}</b>{c.by && <> by {c.by}</>}:{" "}
+              {c.links.map(([label, url], i) => <Fragment key={url}>{i > 0 && ", "}<a href={url}>{label}</a></Fragment>)}
+              {c.note && <> ({c.note})</>}.
+            </li>
+          ))}
           <li>
             The damage formula and AI here are our own code, reimplementing the hack's rules read from its source (no
             files or code copied). Game data on this page is extracted from that source.

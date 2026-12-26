@@ -203,7 +203,7 @@ function readMon(bytes: Uint8Array, at: number, inParty: boolean): SaveMon | nul
   return mon;
 }
 
-export interface InclementSave {
+export interface SaveData {
   trainer: string;
   trainerId: number;
   difficulty: string;
@@ -216,7 +216,7 @@ export interface InclementSave {
 
 export class SaveError extends Error {}
 
-export function readSave(bytes: Uint8Array): InclementSave {
+export function readSave(bytes: Uint8Array): SaveData {
   if (bytes.length < SAVE_SIZE) throw new SaveError("This file is too small for a Game Boy Advance save (it should be 128 KB).");
   const slot = [readSlot(bytes, 0), readSlot(bytes, S.slotSize)].filter((x): x is Slot => !!x).sort((x, y) => y.counter - x.counter)[0];
   if (!slot) throw new SaveError("This isn't an Emerald-based save, or it's damaged.");

@@ -37,7 +37,7 @@
 // prefix like "Leader" ignored), then the most party species in common (which picks the right rival starter and
 // rematch), then double/single, then words of the location found in the trainer's constant (Spenser in Fortree).
 
-import { items, meta, moves, species, trainers, type Stats } from "./data/inclement.ts";
+import { items, meta, moves, species, trainers, type Stats } from "./game.ts";
 import { findSpecies, type ImportedMon } from "./sets.ts";
 
 export interface HandoffMon {

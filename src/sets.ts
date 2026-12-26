@@ -12,7 +12,7 @@
 // Names are matched on letters and digits only, against both the game's name (which the game sometimes
 // shortens: "Never-MeltIce", "CompoundEyes") and its constant (ITEM_NEVER_MELT_ICE), so Showdown spellings work.
 
-import { abilities, items, meta, moves, species, type Stats } from "./data/inclement.ts";
+import { abilities, items, meta, moves, species, type Stats } from "./game.ts";
 
 // Same as ui.tsx's (kept here so this file has no React and runs in tests).
 const speciesLabel = (k: string) => {

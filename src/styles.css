@@ -1005,3 +1005,34 @@ tr.nat-down th { color: var(--foe); }
 .hits-sel { padding: 0 2px; height: 1.6em; border-radius: 4px; background: var(--panel, transparent); color: inherit;
   border: 1px solid var(--border); cursor: pointer; }
 .hits-fixed { opacity: 0.75; }
+
+/* ---------- Game switcher (the title) ---------- */
+.topbar h1.game-switcher {
+  display: flex;
+  align-items: baseline;
+  gap: 0.55rem;
+  background: none;
+  color: inherit;
+}
+.game-switcher .brand {
+  background: linear-gradient(90deg, var(--accent), var(--mine));
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  font-weight: 700;
+}
+.game-pick select {
+  font: inherit;
+  font-size: 1.15rem;
+  font-weight: 600;
+  color: var(--text, #e8e8f0);
+  background: var(--panel-2);
+  border: 1px solid var(--accent-bg);
+  border-radius: 8px;
+  padding: 0.1rem 0.4rem;
+  cursor: pointer;
+}
+.game-pick select:hover,
+.game-pick select:focus-visible {
+  border-color: var(--accent);
+}
