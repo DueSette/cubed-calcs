@@ -121,6 +121,22 @@ test("two-trainer battle: each trainer only sends in its own Pokémon (party slo
   assert.ok(Math.abs(r.choices.reduce((t, c) => t + c.p, 0) - 1) < 1e-6);
 });
 
+test("two-trainer battle: a trainer with no one left sends out nobody, never the partner's Pokémon", async () => {
+  const { predictReplacement } = await import("./main.ts");
+  const p = mon("SPECIES_SWAMPERT", 40, "ABILITY_TORRENT", ["MOVE_EARTHQUAKE", "MOVE_SURF"]);
+  const a = trainerParty("TRAINER_EDWARDO", 40).slice(0, 3), b = trainerParty("TRAINER_FLINT", 40).slice(0, 3);
+  a[1] = { ...a[1], hp: 0 };
+  a[2] = { ...a[2], hp: 0 };
+  const sc: Scenario = {
+    doubles: true,
+    player: { party: [p, { ...p }], active: [0, 1], side: {} },
+    enemy: { party: [...a, ...b], active: [0, 3], side: {}, trainer: "TRAINER_EDWARDO", trainerB: "TRAINER_FLINT" },
+    weather: "none", weatherSource: "move", terrain: "none",
+    knowledge: [{ abilityKnown: false, itemKnown: false, seenMoves: [] }, { abilityKnown: false, itemKnown: false, seenMoves: [] }],
+  };
+  assert.deepEqual(predictReplacement(() => buildState(sc), 1, NO_TIME_LIMIT), []);
+});
+
 test("inverse battle: the AI's type checks use the inverse chart", async () => {
   const { GetTypeModifier } = await import("./bridge.ts");
   const { setState } = await import("./state.ts");

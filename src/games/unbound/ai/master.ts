@@ -1883,7 +1883,11 @@ export function predictReplacement(build: () => BattleState, aiBattler: number, 
     OpponentHandleChoosePokemon();
     const id = G.battleStruct.monToSwitchIntoId[a];
     const mon = party[id];
-    return id < PARTY_SIZE && mon && MON_CAN_BATTLE(mon) ? id : PARTY_SIZE;
+    // When this trainer's own slots (0-2 or 3-5 in a two-trainer battle) have no one left, the fallback loop runs off
+    // the end and lands on the first slot past the range, the partner's. The game never gets there: it doesn't ask a
+    // trainer with no Pokémon left for a replacement, so that battler stays empty.
+    const { firstId, lastId } = LoadPartyRange(a);
+    return id >= firstId && id < lastId && mon && MON_CAN_BATTLE(mon) ? id : PARTY_SIZE;
   }, budget);
 
   const totals = new Map<number, number>();

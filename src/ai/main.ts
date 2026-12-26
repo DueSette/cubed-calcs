@@ -16,7 +16,7 @@ import { Rng, type Budget } from "./rng.ts";
 import {
   BATTLE_PARTNER, C, G, MAX_MON_MOVES, emptyAiLogicData, gBitTable, setState, toS8, toU8, type BattleState,
 } from "./state.ts";
-import { AI_TrySwitchOrUseItem, GetMostSuitableMonToSwitchInto } from "./switch.ts";
+import { GetAIPartyIndexes, AI_TrySwitchOrUseItem, GetMostSuitableMonToSwitchInto } from "./switch.ts";
 import {
   AI_CalcDamage, AI_GetAbility, AI_GetHoldEffect, CountUsablePartyMons, GetAllyChosenMove, GetTotalBaseStat,
   IsTruantMonVulnerable, RecordLastUsedMoveByTarget,
@@ -349,10 +349,16 @@ export function predictReplacement(build: () => BattleState, aiBattler: number, 
     G.activeBattler = a;
     let id = GetMostSuitableMonToSwitchInto();
     if (id === PARTY_SIZE_N) {
-      const partner = G.battlerPartyIndexes[a ^ 2];
+      // OpponentHandleChoosePokemon: the first Pokémon with HP in this trainer's own slots (GetAIPartyIndexes: 0-2 or
+      // 3-5 in a two-trainer battle) that isn't on the field. If there is none, this trainer has no one left and the
+      // game sends no one out (the battle doesn't ask it for a replacement).
+      const [firstId, lastId] = GetAIPartyIndexes(a);
       const doubles = s.battleTypeFlags & C.BATTLE_TYPE_DOUBLE;
-      id = party.findIndex((m, i) => m.species !== "SPECIES_NONE" && m.hp > 0 && i !== slotIdx && !(doubles && i === partner));
-      if (id < 0) id = PARTY_SIZE_N;
+      const onField = doubles ? [G.battlerPartyIndexes[1], G.battlerPartyIndexes[3]] : [G.battlerPartyIndexes[1]];
+      id = PARTY_SIZE_N;
+      for (let i = firstId; i < lastId; i++) {
+        if (party[i] && party[i].species !== "SPECIES_NONE" && party[i].hp > 0 && !onField.includes(i)) { id = i; break; }
+      }
     }
     return id;
   }, budget);

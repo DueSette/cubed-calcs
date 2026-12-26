@@ -68,3 +68,25 @@ test("Unbound AI: every boss on Insane gets a prediction without throwing", () =
     assert.ok(Math.abs(total(r.choices) - 1) < 1e-6, k);
   }
 });
+
+test("Unbound AI: in a two-trainer battle, a trainer with no one left sends out nobody, never the partner's Pokémon", () => {
+  const [keyA, keyB] = Object.keys(trainers).filter((k) => trainers[k].party.length >= 3).slice(0, 2);
+  const a = enemyParty(keyA).slice(0, 3), b = enemyParty(keyB).slice(0, 3);
+  const base = scenario(keyA);
+  const sc = (fainted: boolean): Scenario => ({
+    ...base,
+    doubles: true,
+    player: { party: [base.player.party[0], { ...base.player.party[0] }], active: [0, 1], side: {} },
+    enemy: {
+      party: [a[0], ...a.slice(1).map((m) => (fainted ? { ...m, hp: 0 } : m)), ...b],
+      active: [0, 3], side: {}, trainer: keyA, trainerB: keyB,
+    },
+    knowledge: [0, 1].map(() => ({ abilityKnown: false, itemKnown: false, seenMoves: [] })),
+  });
+  const budget = { exactMs: 2000, maxSamples: 300, sampleMs: 2000 };
+  const withTeam = predictReplacement(() => buildState(sc(false)), 1, budget);
+  assert.ok(withTeam.length && withTeam.every((x) => x.partyIndex >= 1 && x.partyIndex <= 2), JSON.stringify(withTeam));
+  const partner = predictReplacement(() => buildState(sc(false)), 3, budget);
+  assert.ok(partner.length && partner.every((x) => x.partyIndex >= 4 && x.partyIndex <= 5), JSON.stringify(partner));
+  assert.deepEqual(predictReplacement(() => buildState(sc(true)), 1, budget), []);
+});
