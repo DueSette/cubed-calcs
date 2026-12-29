@@ -34,3 +34,10 @@ export function gameUrl(id: string): string {
   if (id === DEFAULT_GAME) u.searchParams.delete("game"); else u.searchParams.set("game", id);
   return u.toString();
 }
+
+/** Opens another game's calc. The choice is saved first: Inclement's address has no ?game=, so without it the page
+ *  would reopen the last game picked. */
+export function switchGame(id: string): void {
+  try { localStorage.setItem(LAST_KEY, id); } catch { /* storage off */ }
+  location.href = gameUrl(id);
+}
