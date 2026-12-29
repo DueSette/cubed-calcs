@@ -11,16 +11,24 @@
 // Not modelled: Z-Moves, Dynamax / Max Moves, raids and raid shields, totem boosts, Unbound's special battle modes
 // (Magnet Rise, Pixie, Shadow Shield, Bad Thoughts, Battle Circus...), Illusion, Fusion Flare / Fusion Bolt, Round,
 // Pledge combinations, Swamp, Roost's typeless state, Substitute.
+//
+// Radical Red runs on CFRU too, built its own way (not as Unbound). When it is the installed game (cfruGame), the
+// rules marked "RR:" apply: its build switches (OLD_EXPLOSION_BOOST, OLD_GEM_BOOST, FROSTBITE) and its reworked or new
+// abilities, items and moves, as rr-calc (github.com/kvarflow/rr-calc @ b40777d, MIT; calc/src/mechanics/gen789.ts,
+// util.ts) has them, per rr-calc. Its multipliers are written as CFRU-style integer percentages where rr-calc's 4096ths
+// are a round factor; where they aren't, rr-calc's 4096ths are used as they are (a guess at the game's arithmetic).
 
-import { items, moves, species as allSpecies } from "../../../data/unbound.ts";
+import { cfruGame, items, moves, species as allSpecies } from "../../cfru/data.ts";
 import type { Move } from "../../../data/types.ts";
 import type { Battle, Battler, Field, MoveContext, Side } from "../../../engine/battle.ts";
 import type { DamageResult } from "../../../engine/damage.ts";
 import {
   applyStage, canTransferItem, dexNum, div, hasStatus, holdOfItem, inTable, isBerry, isOfType, isPoisoned, isSoundMove,
-  NONE, Scene, speciesOf, stageOf, typeMul, typesOf, type Hold,
+  NONE, rrMoveFlag, Scene, speciesOf, stageOf, typeMul, typesOf, type Hold,
 } from "./common.ts";
-import { FLING_POWER } from "./tables.ts";
+import {
+  FLING_POWER, RR_BONE_MOVES, RR_KICK_MOVES, RR_SLICING_MOVES, RR_TWO_STRIKES, RR_TWO_TO_FIVE_STRIKES, RR_WIND_MOVES,
+} from "./tables.ts";
 
 export type { DamageResult };
 
@@ -84,12 +92,15 @@ export function calculateDamage(battle: Battle, moveId: string, ctx: MoveContext
   const defHold = scene.hold(def);
   const effect = move.effect;
   const isStruggle = moveId === "MOVE_STRUGGLE";
+  /** Radical Red's rules (see the top of the file). */
+  const rr = cfruGame === "radicalred";
 
   // ---------- Moves that hit more than once with different damage: add the hits up ----------
 
   // Beat Up: one hit per party member that is alive and has no status; each hit's power comes from that member's
   // base Attack (baseAttack / 10 + 5), the rest of the formula uses the user.
-  if (effect === "EFFECT_BEAT_UP" && ctx.beatUpPower === undefined && !ctx.formulaOnly) {
+  // RR: Beat Up is a plain 25-power move that hits 2-5 times (rr-calc's RR_PATCH), handled with the multi-hit moves.
+  if (effect === "EFFECT_BEAT_UP" && !rr && ctx.beatUpPower === undefined && !ctx.formulaOnly) {
     const party = ctx.beatUpParty?.length ? ctx.beatUpParty : [atk.species];
     const each = party.map((sp) =>
       calculateDamage(battle, moveId, { ...ctx, beatUpPower: div(allSpecies[sp]?.baseStats.atk ?? 0, 10) + 5 }));
@@ -108,7 +119,8 @@ export function calculateDamage(battle: Battle, moveId: string, ctx: MoveContext
   // 20/40/60. Hits after the first check accuracy again unless the user has Skill Link, and a miss ends the move.
   if (effect === "EFFECT_TRIPLE_KICK" && ctx.tripleKickPower === undefined && !ctx.formulaOnly) {
     const n = ctx.hitCount && ctx.hitCount >= 1 && ctx.hitCount <= 3 ? ctx.hitCount : 3;
-    const step = moveId === "MOVE_TRIPLEAXEL" ? 20 : 10;
+    // RR: Triple Kick goes up by 20 like Triple Axel (rr-calc gen789.ts: both are hit * 20).
+    const step = moveId === "MOVE_TRIPLEAXEL" || rr ? 20 : 10;
     const each = [1, 2, 3].slice(0, n).map((k) => calculateDamage(battle, moveId, { ...ctx, tripleKickPower: step * k }));
     const first = each[0];
     if (!first.rolls.length) return first;
@@ -131,11 +143,14 @@ export function calculateDamage(battle: Battle, moveId: string, ctx: MoveContext
   }
 
   // Parental Bond: a second hit at a quarter of the damage.
+  // RR: ORAORAORAORA gives punching moves a second hit at half the damage (rr-calc gen789.ts: the "child" hit at 2048/4096).
+  const ora = rr && atkAbility === "ABILITY_ORAORAORAORA" && inTable(moveId, "gPunchingMoves");
   if (
-    ctx.parentalBondSecondHit === undefined && !ctx.formulaOnly && atkAbility === "ABILITY_PARENTALBOND" &&
+    ctx.parentalBondSecondHit === undefined && !ctx.formulaOnly && (atkAbility === "ABILITY_PARENTALBOND" || ora) &&
     !inTable(moveId, "gParentalBondBannedMoves") && !TWO_TURN_EFFECTS.has(effect) &&
     !["EFFECT_0HKO", "EFFECT_MULTI_HIT", "EFFECT_TRIPLE_KICK", "EFFECT_DOUBLE_HIT"].includes(effect) &&
     !inTable(moveId, "gTwoToFiveStrikesMoves") && !inTable(moveId, "gTwoStrikesMoves") &&
+    !(rr && (RR_TWO_TO_FIVE_STRIKES.has(moveId) || RR_TWO_STRIKES.has(moveId))) &&
     !(field.doubles && move.target === "MOVE_TARGET_BOTH" && !!defAlly) &&
     !(field.doubles && move.target === "MOVE_TARGET_FOES_AND_ALLY" && [def, defAlly, atkAlly].filter(alive).length >= 2)
   ) {
@@ -146,7 +161,7 @@ export function calculateDamage(battle: Battle, moveId: string, ctx: MoveContext
       ...first,
       rolls: first.rolls.map((d, i) => d + (second.rolls[i] ?? 0)),
       hangsOn: undefined,
-      note: `Parental Bond: two hits, the second at 1/4 (${first.rolls[0]}-${first.rolls[15]} + ${second.rolls[0]}-${second.rolls[15]}); totals add the same roll for both.`,
+      note: `${ora ? "ORAORAORAORA" : "Parental Bond"}: two hits, the second at ${ora ? "1/2" : "1/4"} (${first.rolls[0]}-${first.rolls[15]} + ${second.rolls[0]}-${second.rolls[15]}); totals add the same roll for both.`,
     };
   }
 
@@ -256,7 +271,8 @@ export function calculateDamage(battle: Battle, moveId: string, ctx: MoveContext
   // The Gem is used up just before the hit (and boosts it).
   const gemActive = atkHold.effect === "HOLD_EFFECT_GEM" && atkHold.type === moveType && effect !== "EFFECT_PLEDGE";
   if (!ctx.formulaOnly) {
-    if (scene.weatherHasEffect && ((moveType === "Fire" && scene.primalRain) || (moveType === "Water" && scene.primalSun)))
+    // RR (Gen 9): Hydro Steam still works in the extremely harsh sunlight.
+    if (scene.weatherHasEffect && ((moveType === "Fire" && scene.primalRain) || (moveType === "Water" && scene.primalSun && !(rr && moveId === "MOVE_HYDROSTEAM"))))
       return empty({ moveType, effectiveness: 0, note: "Fails in this weather." });
     const wholeField = inTable(moveId, "gSpecialWholeFieldMoves") || move.target === "MOVE_TARGET_OPPONENTS_FIELD";
     if (
@@ -264,16 +280,27 @@ export function calculateDamage(battle: Battle, moveId: string, ctx: MoveContext
       (defAbility === "ABILITY_BULLETPROOF" && inTable(moveId, "gBallBombMoves")) ||
       (defAbility === "ABILITY_OVERCOAT" && inTable(moveId, "gPowderMoves")) ||
       (defAbility === "ABILITY_DAZZLING" && priority > 0 && !wholeField) ||
-      (defAlly && ability(defAlly) === "ABILITY_DAZZLING" && priority > 0 && !wholeField)
+      (defAlly && ability(defAlly) === "ABILITY_DAZZLING" && priority > 0 && !wholeField) ||
+      // RR (Gen 9 abilities, per rr-calc gen789.ts): Armor Tail blocks priority like Dazzling; Wind Rider takes wind moves.
+      (rr && (defAbility === "ABILITY_ARMORTAIL" || (!!defAlly && ability(defAlly) === "ABILITY_ARMORTAIL")) && priority > 0 && !wholeField) ||
+      (rr && defAbility === "ABILITY_WINDRIDER" && rrMoveFlag(moveId, "FLAG_WIND", RR_WIND_MOVES))
     )
       return empty({ moveType, effectiveness: 0, note: "Blocked by the target's ability." });
     if (field.terrain === "psychic" && defGrounded && priority > 0 && !wholeField)
       return empty({ moveType, effectiveness: 0, note: "Psychic Terrain blocks priority moves against a grounded target." });
     if (ABSORBS[defAbility] === moveType)
       return empty({ moveType, effectiveness: 0, note: "Absorbed by the target's ability." });
+    // RR, per rr-calc gen789.ts: Earth Eater takes Ground moves, Well-Baked Body Fire moves, and Radical Red's
+    // Mountaineer Rock moves. Quirk kept from rr-calc: Bone Zone doesn't get past Earth Eater.
+    if (rr && ((defAbility === "ABILITY_EARTHEATER" && moveType === "Ground") ||
+        (defAbility === "ABILITY_WELLBAKEDBODY" && moveType === "Fire") ||
+        (defAbility === "ABILITY_MOUNTAINEER" && moveType === "Rock")))
+      return empty({ moveType, effectiveness: 0, note: "Absorbed by the target's ability." });
   }
 
   // ---------- Type effectiveness ----------
+  /** RR: Bone Zone with a bone move (rr-calc's isBone list). */
+  const boneZone = rr && atkAbility === "ABILITY_BONEZONE" && rrMoveFlag(moveId, "FLAG_BONE", RR_BONE_MOVES);
   const type = typeCalc();
   if (type.noEffect || type.missed) return empty({ moveType, effectiveness: 0, note: type.why ?? "Doesn't affect the target." });
   const effectiveness = type.mults.reduce((e, m) => (e * m) / 10, 1);
@@ -368,14 +395,14 @@ export function calculateDamage(battle: Battle, moveId: string, ctx: MoveContext
 
   // ---------- Number of hits ----------
   let hits: DamageResult["hits"];
-  if (inTable(moveId, "gTwoToFiveStrikesMoves")) {
+  if (inTable(moveId, "gTwoToFiveStrikesMoves") || (rr && RR_TWO_TO_FIVE_STRIKES.has(moveId))) {
     if (moveId === "MOVE_SURGINGSTRIKES") hits = [{ count: 3, chance: 1 }];
     else if (atkAbility === "ABILITY_SKILLLINK") hits = [{ count: 5, chance: 1 }];
     else if (atkAbility === "ABILITY_BATTLEBOND" && moveId === "MOVE_WATERSHURIKEN" && atk.species === "SPECIES_ASHGRENINJA")
       hits = [{ count: 3, chance: 1 }];
     else if (ctx.hitCount && ctx.hitCount >= 2 && ctx.hitCount <= 5) hits = [{ count: ctx.hitCount, chance: 1 }];
     else hits = MULTI_HIT_ODDS;
-  } else if (inTable(moveId, "gTwoStrikesMoves")) {
+  } else if (inTable(moveId, "gTwoStrikesMoves") || (rr && RR_TWO_STRIKES.has(moveId))) {
     hits = [{ count: 2, chance: 1 }];
   }
 
@@ -407,6 +434,12 @@ export function calculateDamage(battle: Battle, moveId: string, ctx: MoveContext
     spAttack = def.stats.spa;
     atkBuff = stageOf(def, "atk");
     spAtkBuff = stageOf(def, "spa");
+  }
+  // RR, per rr-calc gen789.ts: Meteor Beam and Electro Shot hit with the Sp. Atk stage their charging turn gave
+  // (+1; +2 with Simple, -1 with Contrary).
+  if (rr && (moveId === "MOVE_METEORBEAM" || moveId === "MOVE_ELECTROSHOT")) {
+    const raise = atkAbility === "ABILITY_SIMPLE" ? 2 : atkAbility === "ABILITY_CONTRARY" ? -1 : 1;
+    spAtkBuff = Math.max(0, Math.min(12, spAtkBuff + raise));
   }
   let defense = wonder ? def.stats.spd : def.stats.def;
   let spDefense = wonder ? def.stats.def : def.stats.spd;
@@ -443,7 +476,8 @@ export function calculateDamage(battle: Battle, moveId: string, ctx: MoveContext
       if (atk.slowStartActive) attack = div(attack, 2);
       break;
     case "ABILITY_DEFEATIST":
-      if (atk.hp <= div(atk.stats.hp, 2)) {
+      // RR: at a third of its HP or less, not half (rr-calc gen789.ts).
+      if (atk.hp <= div(atk.stats.hp, rr ? 3 : 2)) {
         attack = div(attack, 2);
         spAttack = div(spAttack, 2);
       }
@@ -466,6 +500,33 @@ export function calculateDamage(battle: Battle, moveId: string, ctx: MoveContext
       attack = div(attack * 15, 10);
       break;
   }
+  if (rr) {
+    // RR's new abilities and Gen 9's, per rr-calc gen789.ts (calculateAtModsSMSSSV).
+    switch (atkAbility) {
+      case "ABILITY_FELINEPROWESS": // a special Huge Power
+        spAttack *= 2;
+        break;
+      case "ABILITY_SAGEPOWER": // a special Gorilla Tactics
+        spAttack = div(spAttack * 15, 10);
+        break;
+      case "ABILITY_BULLRUSH": // +20% physical attack on the turn it comes in (and +50% Speed)
+      case "ABILITY_QUILLRUSH":
+        if (atk.justSwitchedIn) attack = div(attack * 12, 10);
+        break;
+      case "ABILITY_ROCKYPAYLOAD":
+        if (moveType === "Rock") {
+          attack = div(attack * 15, 10);
+          spAttack = div(spAttack * 15, 10);
+        }
+        break;
+      case "ABILITY_ORICHALCUMPULSE": // x5461/4096 as rr-calc has it (the game's own factor is a guess)
+        if (inSun(atk)) attack = div(attack * 5461, 4096);
+        break;
+      case "ABILITY_HADRONENGINE":
+        if (field.terrain === "electric" && atkGrounded) spAttack = div(spAttack * 5461, 4096);
+        break;
+    }
+  }
   if (atkPartnerAbility === "ABILITY_FLOWERGIFT" && atkAlly && inSun(atkAlly)) attack = div(attack * 15, 10);
 
   // Target's ability
@@ -485,6 +546,18 @@ export function calculateDamage(battle: Battle, moveId: string, ctx: MoveContext
     case "ABILITY_FURCOAT":
       defense *= 2;
       break;
+  }
+  if (rr) {
+    // RR, per rr-calc gen789.ts: Water Compaction halves the attacker's stat for Water moves, Purifying Salt for Ghost
+    // moves; the "of Ruin" abilities cut a stat of everyone else on the field to 3/4.
+    if ((defAbility === "ABILITY_WATERCOMPACTION" && moveType === "Water") || (defAbility === "ABILITY_PURIFYINGSALT" && moveType === "Ghost")) {
+      attack = div(attack, 2);
+      spAttack = div(spAttack, 2);
+    }
+    if (scene.onField("ABILITY_TABLETSOFRUIN") && atkAbility !== "ABILITY_TABLETSOFRUIN") attack = div(attack * 3, 4);
+    if (scene.onField("ABILITY_VESSELOFRUIN") && atkAbility !== "ABILITY_VESSELOFRUIN") spAttack = div(spAttack * 3, 4);
+    if (scene.onField("ABILITY_SWORDOFRUIN") && defAbility !== "ABILITY_SWORDOFRUIN") defense = div(defense * 3, 4);
+    if (scene.onField("ABILITY_BEADSOFRUIN") && defAbility !== "ABILITY_BEADSOFRUIN") spDefense = div(spDefense * 3, 4);
   }
 
   // Attacker's item
@@ -529,6 +602,12 @@ export function calculateDamage(battle: Battle, moveId: string, ctx: MoveContext
   // Sandstorm: Rock types get 1.5x Sp. Def; in the primal sandstorm, Ground types too.
   if (scene.sand && scene.weatherHasEffect) {
     if (isOfType(def, "Rock") || (scene.primalSand && isOfType(def, "Ground"))) spDefense = div(spDefense * 15, 10);
+  }
+  // RR is built with OLD_EXPLOSION_BOOST (per rr-calc gen789.ts): Self-Destruct and Explosion halve the target's Defense,
+  // Misty Explosion its Sp. Def, before stat stages (CFRU's damage_calc.c order).
+  if (rr) {
+    if (moveId === "MOVE_SELFDESTRUCT" || moveId === "MOVE_EXPLOSION") defense = div(defense, 2);
+    else if (moveId === "MOVE_MISTYEXPLOSION") spDefense = div(spDefense, 2);
   }
 
   // Stat stages come last. A critical hit keeps only the attacker's raises and the target's drops.
@@ -583,7 +662,10 @@ export function calculateDamage(battle: Battle, moveId: string, ctx: MoveContext
   if (ctx.meFirst) dmg = div(dmg * 15, 10);
   if (ctx.helpingHand) dmg = div(dmg * 15, 10);
   // Weather: the target's Utility Umbrella shields it (the attacker's doesn't matter here).
-  if (scene.weatherHasEffect && !scene.umbrella(def)) {
+  // RR (Gen 9's Hydro Steam, per rr-calc gen789.ts): x1.5 in sun instead of halved, unless the user holds an umbrella.
+  if (rr && moveId === "MOVE_HYDROSTEAM" && scene.weatherHasEffect && scene.sun && !scene.umbrella(atk)) {
+    dmg = div(dmg * 15, 10);
+  } else if (scene.weatherHasEffect && !scene.umbrella(def)) {
     if (scene.rain) {
       if (moveType === "Fire") dmg = div(dmg, 2);
       else if (moveType === "Water") dmg = div(dmg * 15, 10);
@@ -597,6 +679,9 @@ export function calculateDamage(battle: Battle, moveId: string, ctx: MoveContext
   }
   if (atkAbility === "ABILITY_TINTEDLENS" && type.nve) dmg *= 2;
   else if (atkAbility === "ABILITY_SNIPER" && isCrit) dmg = div(dmg * 15, 10);
+  // RR, per rr-calc gen789.ts: Fatal Precision x1.2 on super-effective hits; Bone Zone doubles a resisted bone move.
+  else if (rr && atkAbility === "ABILITY_FATALPRECISION" && type.se) dmg = div(dmg * 12, 10);
+  else if (boneZone && type.nve) dmg *= 2;
   if (atkHold.effect === "HOLD_EFFECT_EXPERT_BELT" && type.se) dmg = div(dmg * 12, 10);
   switch (defAbility) {
     case "ABILITY_DRYSKIN":
@@ -608,11 +693,16 @@ export function calculateDamage(battle: Battle, moveId: string, ctx: MoveContext
       break;
     case "ABILITY_HEATPROOF":
     case "ABILITY_WATERBUBBLE":
+    case "ABILITY_CASHSPLASH": // RR: a Water Bubble (rr-calc gen789.ts); never set in Unbound
       if (moveType === "Fire") dmg = div(dmg, 2);
       break;
     case "ABILITY_MULTISCALE":
     case "ABILITY_SHADOWSHIELD":
+    case "ABILITY_BLUBBERDEFENSE": // RR: a Multiscale (rr-calc gen789.ts); never set in Unbound
       if (defFullHp) dmg = div(dmg, 2);
+      break;
+    case "ABILITY_PRIMALARMOR": // RR: super-effective hits halved, through Mold Breaker (rr-calc gen789.ts)
+      if (type.se) dmg = div(dmg, 2);
       break;
     case "ABILITY_FLUFFY":
       if (moveType === "Fire") dmg *= 2;
@@ -634,7 +724,9 @@ export function calculateDamage(battle: Battle, moveId: string, ctx: MoveContext
   }
   if (effect !== "EFFECT_BRICK_BREAK") dmg = screens(dmg, isPhysical ? !!defenderSide.reflect : !!defenderSide.lightScreen, isCrit);
   if (isPhysical && atk.status === "brn" && atkAbility !== "ABILITY_GUTS" && moveId !== "MOVE_FACADE") dmg = div(dmg, 2);
-  if (ctx.parentalBondSecondHit) dmg = div(dmg, 4);
+  // RR is built with FROSTBITE (freeze is frostbite there): special moves from a frostbitten user are halved.
+  else if (rr && isSpecial && atk.status === "frz") dmg = div(dmg, 2);
+  if (ctx.parentalBondSecondHit) dmg = ora ? div(dmg, 2) : div(dmg, 4);
   if (field.doubles) {
     if (move.target === "MOVE_TARGET_BOTH" && [def, defAlly].filter(alive).length >= 2) dmg = div(dmg * 75, 100);
     else if (move.target === "MOVE_TARGET_FOES_AND_ALLY" && [def, defAlly, atkAlly].filter(alive).length >= 2)
@@ -675,6 +767,8 @@ export function calculateDamage(battle: Battle, moveId: string, ctx: MoveContext
       else if (atk.species === "SPECIES_SEVIPER") { if (inTable(moveId, "gTailMoves")) p++; } // Unbound's "Slippery Tail"
       else if (moveType === "Flying" && atk.hp >= atk.stats.hp) p++;
     } else if (atkAbility === "ABILITY_TRIAGE" && move!.flags.includes("FLAG_TRIAGE_AFFECTED")) p += 3;
+    // RR: Blazing Soul is a Gale Wings for Fire moves (per rr-calc's description; its damage code spells it "Flaming Soul").
+    else if (rr && atkAbility === "ABILITY_BLAZINGSOUL" && moveType === "Fire" && atk.hp >= atk.stats.hp) p++;
     if (moveId === "MOVE_GRASSYGLIDE" && field.terrain === "grassy" && atkGrounded) p++;
     return p;
   }
@@ -690,9 +784,16 @@ export function calculateDamage(battle: Battle, moveId: string, ctx: MoveContext
         else if (mul === 20) mul = 5;
       }
       if (mul === 1) {
-        if (defType === "Ghost" && (mType === "Normal" || mType === "Fighting") && (def.foresight || atkAbility === "ABILITY_SCRAPPY")) return;
+        if (defType === "Ghost" && (mType === "Normal" || mType === "Fighting") &&
+            (def.foresight || atkAbility === "ABILITY_SCRAPPY" || (rr && atkAbility === "ABILITY_MINDSEYE"))) return;
         if (mType === "Psychic" && defType === "Dark" && def.miracleEye) return;
+        // RR, per rr-calc util.ts: Corrosion's Poison moves hit Steel types normally; Bone Zone's bone moves ignore
+        // immunities (and resistances, see the final damage).
+        if (rr && atkAbility === "ABILITY_CORROSION" && mType === "Poison" && defType === "Steel") return;
+        if (boneZone) return;
       }
+      // RR: Draco Barrage hits Fairy types normally (rr-calc util.ts).
+      if (rr && moveId === "MOVE_DRACOBARRAGE" && defType === "Fairy") return;
       if (moveId === "MOVE_FREEZEDRY" && defType === "Water") mul = 20; // even in an inverse battle
       if (mType === "Fire" && def.tarShot) mul = 20;
       if (defType === "Flying" && mul === 20 && scene.strongWinds && scene.weatherHasEffect) mul = 10;
@@ -727,7 +828,7 @@ export function calculateDamage(battle: Battle, moveId: string, ctx: MoveContext
         break;
       }
     };
-    if (moveType === "Ground" && !defGrounded && moveId !== "MOVE_THOUSANDARROWS") {
+    if (moveType === "Ground" && !defGrounded && moveId !== "MOVE_THOUSANDARROWS" && !boneZone) {
       if (defAbility === "ABILITY_LEVITATE") { out.missed = out.noEffect = true; out.why = "Levitate: Ground moves miss."; }
       else if (defHold.effect === "HOLD_EFFECT_AIR_BALLOON") { out.noEffect = true; out.why = "Air Balloon: Ground moves miss."; }
       else if (def.magnetRise || def.telekinesis || scene.floatingWithMagnetism(def)) { out.noEffect = true; out.why = "Floating: Ground moves miss."; }
@@ -740,6 +841,12 @@ export function calculateDamage(battle: Battle, moveId: string, ctx: MoveContext
     } else if ((effect === "EFFECT_SKY_DROP" && isOfType(def, "Flying")) || (moveId === "MOVE_SYNCHRONOISE" && synchronoiseFails())) {
       out.noEffect = true;
     } else typeLoop();
+    // RR (Gen 9's Tera Shell, per rr-calc gen789.ts): at full HP every hit is not very effective.
+    if (rr && defAbility === "ABILITY_TERASHELL" && !out.noEffect && def.hp >= def.stats.hp) {
+      out.mults = [5];
+      out.se = false;
+      out.nve = true;
+    }
     // Wonder Guard: only super-effective moves get through.
     if (defAbility === "ABILITY_WONDERGUARD" && !out.noEffect && (!out.se || out.nve)) {
       out.missed = true;
@@ -821,6 +928,19 @@ export function calculateDamage(battle: Battle, moveId: string, ctx: MoveContext
       case "MOVE_HEX":
         if (hasStatus(def.status)) p *= 2;
         break;
+      case "MOVE_SONICSLASH": {
+        // RR's own move, per rr-calc gen789.ts: 80, 120 at twice the target's Speed, 140 at three times.
+        const ds = Math.max(1, speed(def, defenderSide));
+        const ratio = div(speed(atk, attackerSide), ds);
+        p = ratio >= 3 ? 140 : ratio >= 2 ? 120 : 80;
+        break;
+      }
+      case "MOVE_HARDPRESS": // Gen 9, per rr-calc: like Wring Out with 100 at most
+        if (rr) p = Math.max(1, div(def.hp * 100, def.stats.hp));
+        break;
+      case "MOVE_PSYBLADE": // Gen 9, per rr-calc: x1.5 in Electric Terrain
+        if (rr && field.terrain === "electric") p = div(p * 15, 10);
+        break;
       case "MOVE_PAYBACK":
         if (ctx.movesLast) p *= 2;
         break;
@@ -834,17 +954,20 @@ export function calculateDamage(battle: Battle, moveId: string, ctx: MoveContext
         if (ctx.lastMoveFailed) p *= 2;
         break;
       case "MOVE_VENOSHOCK":
-      case "MOVE_BARBBARRAGE":
         if (isPoisoned(def.status)) p *= 2;
+        break;
+      case "MOVE_BARBBARRAGE":
+        // RR: Barb Barrage, Infernal Parade and Bitter Malice double against any status, as Hex does (rr-calc gen789.ts).
+        if (rr ? hasStatus(def.status) : isPoisoned(def.status)) p *= 2;
         break;
       case "MOVE_WAKEUPSLAP":
         if (def.status === "slp") p *= 2; // Quirk: not against Comatose
         break;
       case "MOVE_INFERNALPARADE":
-        if (def.status === "brn") p *= 2;
+        if (rr ? hasStatus(def.status) : def.status === "brn") p *= 2;
         break;
       case "MOVE_BITTERMALICE":
-        if (def.status === "frz") p *= 2;
+        if (rr ? hasStatus(def.status) : def.status === "frz") p *= 2;
         break;
       case "MOVE_WEATHERBALL":
         // Any weather but strong winds, fog included, even when the type stays Normal (Utility Umbrella in rain/sun).
@@ -932,6 +1055,7 @@ export function calculateDamage(battle: Battle, moveId: string, ctx: MoveContext
         p = div(10 * (255 - (atk.friendship ?? 255)), 25);
         break;
       case "MOVE_BEATUP":
+        if (rr) break; // RR: its listed power, each of 2-5 hits
         p = ctx.beatUpPower ?? div(allSpecies[atk.species]?.baseStats.atk ?? 0, 10) + 5;
         break;
       case "MOVE_MAGNITUDE":
@@ -970,7 +1094,8 @@ export function calculateDamage(battle: Battle, moveId: string, ctx: MoveContext
         break;
       default:
         // Triple Kick / Triple Axel: the power built up by earlier hits. Without it (the AI's own estimate), 50 / 100.
-        if (effect === "EFFECT_TRIPLE_KICK") p = ctx.tripleKickPower ?? (moveId === "MOVE_TRIPLEAXEL" ? 100 : 50);
+        // RR: the AI counts these as six times the first hit (rr-calc's trainer_ai.js), so its estimate is the 20 of the first.
+        if (effect === "EFFECT_TRIPLE_KICK") p = ctx.tripleKickPower ?? (rr ? 20 : moveId === "MOVE_TRIPLEAXEL" ? 100 : 50);
     }
     return p;
   }
@@ -991,7 +1116,9 @@ export function calculateDamage(battle: Battle, moveId: string, ctx: MoveContext
       }
       case "ABILITY_RECKLESS":
         if (effect === "EFFECT_RECOIL_IF_MISS" || inTable(moveId, "gPercent25RecoilMoves") ||
-            inTable(moveId, "gPercent33RecoilMoves") || inTable(moveId, "gPercent50RecoilMoves"))
+            inTable(moveId, "gPercent33RecoilMoves") || inTable(moveId, "gPercent50RecoilMoves") ||
+            // RR: also the exploding moves (rr-calc gen789.ts)
+            (rr && ["MOVE_EXPLOSION", "MOVE_SELFDESTRUCT", "MOVE_MISTYEXPLOSION"].includes(moveId)))
           p = div(p * 12, 10);
         break;
       case "ABILITY_IRONFIST":
@@ -1037,6 +1164,7 @@ export function calculateDamage(battle: Battle, moveId: string, ctx: MoveContext
         if (moveType === "Steel") p = div(p * 15, 10);
         break;
       case "ABILITY_WATERBUBBLE":
+      case "ABILITY_CASHSPLASH": // RR (never set in Unbound)
         if (moveType === "Water") p *= 2;
         break;
       case "ABILITY_ANALYTIC":
@@ -1051,6 +1179,22 @@ export function calculateDamage(battle: Battle, moveId: string, ctx: MoveContext
       case "ABILITY_DRAGONSMAW":
         if (moveType === "Dragon") p = div(p * 15, 10);
         break;
+    }
+    if (rr) {
+      // RR, per rr-calc gen789.ts (calculateBPModsSMSSSV).
+      switch (atkAbility) {
+        case "ABILITY_LIQUIDVOICE": // and the Water type, above
+          if (isSoundMove(moveId)) p = div(p * 12, 10);
+          break;
+        case "ABILITY_STRIKER":
+          if (rrMoveFlag(moveId, "FLAG_KICK", RR_KICK_MOVES)) p = div(p * 13, 10);
+          break;
+        case "ABILITY_SHARPNESS":
+          if (rrMoveFlag(moveId, "FLAG_SLICING", RR_SLICING_MOVES)) p = div(p * 15, 10);
+          break;
+      }
+      // Collision Course and Electro Drift: x5461/4096 against a super-effective target.
+      if ((moveId === "MOVE_COLLISIONCOURSE" || moveId === "MOVE_ELECTRODRIFT") && type.se) p = div(p * 5461, 4096);
     }
     switch (atkPartnerAbility) {
       case "ABILITY_BATTERY":
@@ -1088,7 +1232,8 @@ export function calculateDamage(battle: Battle, moveId: string, ctx: MoveContext
         if ((dex === 380 || dex === 381) && (moveType === "Psychic" || moveType === "Dragon")) p = div(p * 12, 10);
         break;
       case "HOLD_EFFECT_GEM":
-        if (gemActive) p = div(p * 13, 10);
+        // RR is built with OLD_GEM_BOOST: x1.5 (rr-calc gen789.ts).
+        if (gemActive) p = rr ? div(p * 15, 10) : div(p * 13, 10);
         break;
       case "HOLD_EFFECT_METRONOME": {
         // +20% for each use of the same move in a row, up to double.
@@ -1098,6 +1243,15 @@ export function calculateDamage(battle: Battle, moveId: string, ctx: MoveContext
       case "HOLD_EFFECT_LIFE_ORB":
         p = div(p * 13, 10);
         break;
+    }
+    if (rr) {
+      // RR's items, per rr-calc gen789.ts: Electivire's Electirizer powers up Fighting moves and Sunflora's Burnt Seed
+      // Fire moves, x1.5; Gen 9's Punching Glove x1.1 on punching moves (4506/4096).
+      const usable = atkAbility !== "ABILITY_KLUTZ" && !atk.embargo && !field.magicRoom;
+      if (usable && ((atk.item === "ITEM_ELECTIRIZER" && dex === 466 && moveType === "Fighting") ||
+          ((atk.item === "ITEM_BURNT_SEED" || atk.item === "ITEM_BURNTSEED") && dex === 192 && moveType === "Fire")))
+        p = div(p * 15, 10);
+      if (usable && atk.item === "ITEM_PUNCHING_GLOVE" && inTable(moveId, "gPunchingMoves")) p = div(p * 11, 10);
     }
     if (atk.charged && moveType === "Electric") p *= 2;
     switch (field.terrain) {
@@ -1128,8 +1282,10 @@ export function calculateDamage(battle: Battle, moveId: string, ctx: MoveContext
 function cfruSpeed(scene: Scene, b: Battler, side: { tailwind?: boolean }): number {
   if (b.hp <= 0) return 0;
   const w = scene.field.weather;
-  return speedStat(b, side, scene.ability(b), scene.holdEffect(b), scene.weatherHasEffect,
-    { rainAny: w === "rain", sunAny: w === "sun", sandAny: w === "sand", hailAny: w === "hail" }, scene.field.terrain);
+  const ability = scene.ability(b);
+  return speedStat(b, side, ability, scene.holdEffect(b), scene.weatherHasEffect,
+    { rainAny: w === "rain", sunAny: w === "sun", sandAny: w === "sand", hailAny: w === "hail" }, scene.field.terrain,
+    ability !== "ABILITY_KLUTZ" && !b.embargo && !scene.field.magicRoom);
 }
 
 /**
@@ -1144,7 +1300,10 @@ export function speedStat(
   weatherHasEffect: boolean,
   weather: { rainAny: boolean; sunAny: boolean; sandAny: boolean; hailAny: boolean },
   terrain: string,
+  /** The held item works (no Klutz, Embargo or Magic Room); only read for Radical Red's items. */
+  itemUsable = true,
 ): number {
+  const rr = cfruGame === "radicalred";
   let speed = applyStage(b.stats.spe, stageOf(b, "spe"));
   const umbrella = hold === "HOLD_EFFECT_UTILITY_UMBRELLA";
   if (weatherHasEffect) {
@@ -1156,6 +1315,8 @@ export function speedStat(
   if (ability === "ABILITY_UNBURDEN" && b.unburden && !b.item) speed *= 2;
   else if (ability === "ABILITY_SLOWSTART" && b.slowStartActive) speed = div(speed, 2);
   else if (ability === "ABILITY_SURGESURFER" && terrain === "electric") speed *= 2;
+  // RR: Bull Rush and Quill Rush give +50% Speed on the turn the Pokémon comes in (rr-calc util.ts getFinalSpeed).
+  else if (rr && (ability === "ABILITY_BULLRUSH" || ability === "ABILITY_QUILLRUSH") && b.justSwitchedIn) speed = div(speed * 15, 10);
   switch (hold) {
     case "HOLD_EFFECT_MACHO_BRACE": // power items too
     case "HOLD_EFFECT_POWER_ITEM":
@@ -1172,6 +1333,9 @@ export function speedStat(
       if (b.species === "SPECIES_DITTO") speed *= 2; // Quirk: even when transformed
       break;
   }
+  // RR's items (rr-calc util.ts getFinalSpeed): Farfetch'd's Leek and Porygon-Z's Up-Grade give +50% Speed.
+  if (rr && itemUsable && ((b.item === "ITEM_LEEK" && dexNum(b.species) === 83) || (b.item === "ITEM_UP_GRADE" && dexNum(b.species) === 474)))
+    speed = div(speed * 15, 10);
   if (side.tailwind) speed *= 2;
   if (hasStatus(b.status) && ability === "ABILITY_QUICKFEET") speed = div(speed * 15, 10);
   else if (b.status === "par") speed = div(speed, 2);

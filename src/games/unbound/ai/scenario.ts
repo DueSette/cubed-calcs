@@ -5,7 +5,7 @@ import type { Scenario, ScenarioMon, ScenarioSide } from "../../../ai/scenario.t
 import { Rng } from "../../../ai/rng.ts";
 import type { Status, WeatherKind, WeatherSource } from "../../../engine/battle.ts";
 import {
-  C, emptyBattlePokemon, emptyPokemon, emptyState, B_SIDE_PLAYER, B_SIDE_OPPONENT, PARTY_SIZE, type BattlePokemon,
+  C, emptyBattlePokemon, emptyPokemon, emptyState, B_SIDE_PLAYER, B_SIDE_OPPONENT, PARTY_SIZE, RADICAL_RED, type BattlePokemon,
   type BattleState, type Pokemon, type SideTimer,
 } from "./state.ts";
 import { canon, gBaseStats, gBattleMoves, gTrainers, ItemId_GetHoldEffect, trainerData } from "./data.ts";
@@ -144,7 +144,8 @@ export function buildState(sc: Scenario): BattleState {
     | (sc.player.partner ? C.BATTLE_TYPE_INGAME_PARTNER | C.BATTLE_TYPE_MULTI : 0);
   s.trainerBattleOpponent_A = sc.enemy.trainer;
   s.trainerBattleOpponent_B = sc.enemy.trainerB ?? "";
-  s.vars[C.VAR_GAME_DIFFICULTY] = gameDifficulty(sc.enemy.trainer, sc.difficulty);
+  // Radical Red has no VAR_GAME_DIFFICULTY (its Normal / Hardcore modes are separate teams in the data): left unset.
+  if (!RADICAL_RED()) s.vars[C.VAR_GAME_DIFFICULTY] = gameDifficulty(sc.enemy.trainer, sc.difficulty);
   if (sc.inverse) s.flags.add(C.FLAG_INVERSE);
   s.battleResults.battleTurnCounter = Math.max(0, (sc.battleTurn ?? 1) - 1);
 

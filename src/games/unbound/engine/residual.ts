@@ -9,7 +9,12 @@
 //
 // Assumed: the weather and terrain last; bad poison was just inflicted (1/16, 2/16, ... from the next turn); no Heal
 // Block. Not modelled: Nightmare, binding moves, Unbound's Bad Thoughts and Splinters, G-Max field damage, Sea of Fire.
+//
+// Radical Red (cfruGame "radicalred") is built with FROSTBITE: a frozen Pokémon is frostbitten and loses 1/16 after the
+// burn step (end_turn.c's ET_Frostbite). Its Self Sufficient heals 1/16 (rr-calc's ability text; its place in the
+// end-turn order is our guess: with the other end-of-turn heals, before Leftovers).
 
+import { cfruGame } from "../../cfru/data.ts";
 import type { Battler, Field } from "../../../engine/battle.ts";
 import type { Residual } from "../../../engine/residual.ts";
 import { div, isOfType, Scene } from "./common.ts";
@@ -55,6 +60,8 @@ export function endOfTurn(b: Battler, field: Field, others: (Battler | undefined
   }
 
   if (field.terrain === "grassy" && scene.grounded(b)) fixed.push({ hp: -frac(16), name: "Grassy Terrain recovery" });
+  const rr = cfruGame === "radicalred";
+  if (rr && ability === "ABILITY_SELFSUFFICIENT") fixed.push({ hp: -frac(16), name: "Self Sufficient recovery" });
 
   // Leftovers / Black Sludge: once a turn, at the first item check with HP below max (checked again after each later
   // damage step, so one at full HP here still heals after its first end-of-turn damage).
@@ -82,6 +89,7 @@ export function endOfTurn(b: Battler, field: Field, others: (Battler | undefined
   }
   const after: { hp: number; name: string }[] = [];
   if (b.status === "brn" && !magicGuard) after.push({ hp: frac(ability === "ABILITY_HEATPROOF" ? 32 : 16), name: "burn damage" });
+  if (rr && b.status === "frz" && !magicGuard) after.push({ hp: frac(16), name: "frostbite damage" });
   if (b.cursed && !magicGuard) after.push({ hp: frac(4), name: "Curse damage" });
   if (hold === "HOLD_EFFECT_STICKY_BARB" && !magicGuard) after.push({ hp: frac(8), name: "Sticky Barb damage" });
 

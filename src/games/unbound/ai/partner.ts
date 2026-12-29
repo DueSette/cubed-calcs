@@ -16,11 +16,11 @@ import {
 import { gAbilityRatings, gBattleMoves, gStatLoweringMoveEffects } from "./data.ts";
 import {
   AI_STAT_CAN_RISE, ABILITY, BATTLER_ALIVE, C, FOE, G, ITEM, PARTNER, SIDE, STAT_ATK, STAT_DEF, STAT_SPATK, STAT_SPDEF,
-  STAT_SPEED, STAT_STAGE, STAT_STAGE_MAX, toU8, type AIScript,
+  STAT_SPEED, STAT_STAGE, STAT_STAGE_MAX, toU8, RADICAL_RED, type AIScript,
 } from "./state.ts";
 import {
   Can2HKO, CanKnockOut, DamagingAllHitMoveTypeInMoveset, DamagingMoveInMoveset, DamagingMoveTypeInMoveset,
-  GetAIAbility, GoodIdeaToBurnSelf, GoodIdeaToParalyzeSelf, GoodIdeaToPoisonSelf, GoodIdeaToRaiseSpeedAgainst,
+  GetAIAbility, GoodIdeaToBurnSelf, GoodIdeaToFrostbiteSelf, GoodIdeaToParalyzeSelf, GoodIdeaToPoisonSelf, GoodIdeaToRaiseSpeedAgainst,
   IncreaseViability, IsValidMovePrediction, IsWeakestContactMoveWithBestAccuracy, MoveEffectInMoveset,
   MoveKnocksOutXHits, MoveWouldHitFirst, RealPhysicalMoveInMoveset, SpecialMoveInMoveset, TryReplaceMoveWithZMove,
 } from "./util.ts";
@@ -277,7 +277,13 @@ export function AIScript_Partner(
               if (!GoodIdeaToParalyzeSelf(bankAtkPartner)) helpingHand();
               G.battleMons[bankAtkPartner].status1 = status;
             } else if (status & C.STATUS1_FREEZE) {
-              helpingHand(); // FROSTBITE is off in config.h
+              if (!RADICAL_RED()) helpingHand(); // FROSTBITE is off in Unbound's config.h
+              else {
+                // Radical Red is built with FROSTBITE: cure it unless the partner wants to be frostbitten.
+                G.battleMons[bankAtkPartner].status1 = 0;
+                if (!GoodIdeaToFrostbiteSelf(bankAtkPartner)) helpingHand();
+                G.battleMons[bankAtkPartner].status1 = status;
+              }
             } else if (status & C.STATUS1_SLEEP) {
               if (
                 (partnerMove !== "MOVE_SLEEPTALK" && partnerMove !== "MOVE_SNORE") ||

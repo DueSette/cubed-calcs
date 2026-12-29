@@ -1,5 +1,6 @@
 // Pokémon Unbound: data from CFRU, DPE (Unbound branch) and the community trainer doc (src/data/unbound.ts), the
 // engine ported from CFRU in src/games/unbound/engine. See src/games/unbound/PORTING.md.
+import "./unbound/install.ts";
 import * as data from "../data/unbound.ts";
 import * as engine from "./unbound/engine/index.ts";
 import { rules } from "./unbound/rules.ts";

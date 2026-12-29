@@ -5,7 +5,7 @@
 
 import {
   C, G, MOVE_FFFF, B_SIDE_PLAYER, PARTY_SIZE, SIDE, SPECIES, ITEM, ABILITY, STAT_STAGE, BATTLER_ALIVE, BATTLER_MAX_HP,
-  AI_STAT_CAN_RISE, AI_STAT_CAN_FALL, SAVED_CONSUMED_ITEMS, gBitTable, typeId, idiv, toU8, toU16,
+  AI_STAT_CAN_RISE, AI_STAT_CAN_FALL, SAVED_CONSUMED_ITEMS, gBitTable, typeId, idiv, toU8, toU16, RADICAL_RED,
 } from "./state.ts";
 import type { AIScript } from "./state.ts";
 import { gBattleMoves, gSpecialMoveFlags, gAbilityRatings, gFlingTable, gBaseStats } from "./data.ts";
@@ -41,7 +41,7 @@ import {
   SoundMoveInMoveset, CountBanksPositiveStatStages, CountBanksNegativeStatStages,
   MoveKnocksOutPossiblyGoesFirstWithBestAccuracy, MoveThatCanHelpAttacksHitInMoveset, WillFaintFromContactDamage,
   CanHealFirstToPreventKnockOut, StrongestMoveGoesFirst, NoUsableHazardsInMoveset, IsMovePredictionHPDrainingMove,
-  MoveWouldHitBeforeOtherMove, MoveWillHit, IncreaseViability, DecreaseViability,
+  MoveWouldHitBeforeOtherMove, MoveWillHit, IncreaseViability, DecreaseViability, BadIdeaToFreeze,
 } from "./util.ts";
 import {
   GetBankFightingStyle, IsClassSweeper, IsClassSetupSweeper, IsClassStall, IsClassTeamSupport, IsClassBatonPass,
@@ -67,6 +67,51 @@ function IS_DOUBLE_BATTLE(data: AIScript): boolean {
   );
 }
 const IS_SINGLE_BATTLE = (data: AIScript) => !IS_DOUBLE_BATTLE(data);
+
+// ---------- Radical Red (per rr-calc's trainer_ai.js, which its author checked against the decompiled ROM) ----------
+
+/** Radical Red's own table of moves that thaw the user (rr-calc's UNFREEZE_MOVES). */
+const RR_UNFREEZE_MOVES = new Set([
+  "MOVE_FLAMEWHEEL", "MOVE_SACREDFIRE", "MOVE_FLAREBLITZ", "MOVE_SCALD", "MOVE_SCORCHINGSANDS", "MOVE_FUSIONFLARE",
+  "MOVE_STEAMERUPTION", "MOVE_BURNUP", "MOVE_PYROBALL", "MOVE_MATCHAGOTCHA",
+]);
+
+/** Whether a frozen (in Radical Red, frostbitten) attacker gets the thaw bonus for this move. */
+function MoveThawsAttacker(move: string): boolean {
+  return RADICAL_RED() ? RR_UNFREEZE_MOVES.has(move) : gSpecialMoveFlags(move).gMovesCanUnfreezeAttacker;
+}
+
+/** AnyUsefulStatIsRaised in Radical Red's older form (rr-calc: used for Explosion): with Stored Power or Power Trip any
+ * boost counts; otherwise Attack with a physical move, Defense against a physical move or Body Press, Sp. Atk with a
+ * special move, Sp. Def against a special move, and Speed, accuracy and evasion always. */
+function RRAnyUsefulStatIsRaised(bank: number, foe: number): boolean {
+  const up = (stat: number) => STAT_STAGE(bank, stat) > 6;
+  if (MoveInMoveset("MOVE_STOREDPOWER", bank) || MoveInMoveset("MOVE_POWERTRIP", bank)) {
+    for (let stat = C.STAT_STAGE_ATK; stat < C.BATTLE_STATS_NO; ++stat) if (up(stat)) return true;
+    return false;
+  }
+  return (up(C.STAT_STAGE_ATK) && PhysicalMoveInMoveset(bank))
+    || (up(C.STAT_STAGE_DEF) && (PhysicalMoveInMoveset(foe) || MoveInMoveset("MOVE_BODYPRESS", foe)))
+    || (up(C.STAT_STAGE_SPATK) && SpecialMoveInMoveset(bank))
+    || (up(C.STAT_STAGE_SPDEF) && SpecialMoveInMoveset(foe))
+    || up(C.STAT_STAGE_SPEED) || up(C.STAT_STAGE_ACC) || up(C.STAT_STAGE_EVASION);
+}
+
+/** Heart Swap in Radical Red (CFRU's older rule, per rr-calc): none of the foe's stages lower than the user's, and at
+ * least one higher. */
+function RRGoodIdeaToHeartSwap(bankAtk: number, bankDef: number): boolean {
+  let higher = false;
+  for (let stat = C.STAT_STAGE_ATK; stat < C.BATTLE_STATS_NO; ++stat) {
+    if (STAT_STAGE(bankDef, stat) < STAT_STAGE(bankAtk, stat)) return false;
+    if (STAT_STAGE(bankDef, stat) > STAT_STAGE(bankAtk, stat)) higher = true;
+  }
+  return higher;
+}
+
+/** Whether the foe already has Salt Cure on it. Not modelled: CFRU's state has no Salt Cure, so always no. */
+function IsSaltCured(_bank: number): boolean {
+  return false;
+}
 
 /** The effects AIScript_SemiSmart hands over to AIScript_Positives. */
 const SEMI_SMART_EFFECTS = new Set([
@@ -161,7 +206,9 @@ export function AIScript_Positives(
         if (ShouldRecover(bankAtk, bankDef, move)) {
           if (IsClassStall(fightClass)) INCREASE_STATUS_VIABILITY(2);
           else if (IsClassDoublesTrickRoomSetup(fightClass)) INCREASE_VIABILITY(16);
-          else if (IS_SINGLE()) INCREASE_VIABILITY(3); // above the strongest move
+          else if (IS_SINGLE()) {
+            if (!RADICAL_RED()) INCREASE_VIABILITY(3); // above the strongest move (Radical Red: only a staller, per rr-calc)
+          }
           else viability = IncreaseDoublesDamageViabilityToScore(viability, fightClass, 5, bankAtk, bankDef);
         }
         break;
@@ -202,6 +249,9 @@ export function AIScript_Positives(
             INCREASE_VIABILITY(4); // cancels the Negatives penalty
           } else if (data.atkItemEffect === "HOLD_EFFECT_CUSTAP_BERRY" && GetHealthPercentage(bankAtk) <= 25) {
             INCREASE_VIABILITY(4);
+          } else if (RADICAL_RED() && CanKnockOutWithoutMove(move, bankAtk, bankDef, true)) {
+            // Radical Red: when another move already KOs, only against useful boosts (per rr-calc).
+            if (RRAnyUsefulStatIsRaised(bankDef, bankAtk)) INCREASE_VIABILITY(4);
           } else if (!CanKnockOutWithoutMove(move, bankAtk, bankDef, true)) {
             if (data.atkSpeed >= data.defSpeed) {
               // Faster: no need if it 2HKOs and survives the foe's next hit.
@@ -285,6 +335,18 @@ export function AIScript_Positives(
         break;
 
       case "EFFECT_SPECIAL_ATTACK_UP":
+        // Radical Red: Growth and Work Up are this effect; they raise Attack for a physical attacker, else Sp. Atk, with
+        // no Contrary check (per rr-calc).
+        if (RADICAL_RED() && (move === "MOVE_GROWTH" || move === "MOVE_WORKUP")) {
+          if (GoodIdeaToRaiseAttackAgainst(bankAtk, bankDef, 1)) {
+            lbl = "AI_ATTACK_PLUS";
+            continue dispatch;
+          } else if (GoodIdeaToRaiseSpAttackAgainst(bankAtk, bankDef, 1)) {
+            lbl = "AI_SP_ATTACK_PLUS";
+            continue dispatch;
+          }
+          break;
+        }
         if (atkAbility !== "ABILITY_CONTRARY" && GoodIdeaToRaiseSpAttackAgainst(bankAtk, bankDef, 1)) {
           lbl = "AI_SP_ATTACK_PLUS";
           continue dispatch;
@@ -351,6 +413,7 @@ export function AIScript_Positives(
         break;
 
       case "EFFECT_EVASION_UP":
+        if (RADICAL_RED()) break; // Radical Red: Double Team and Minimize get nothing (per rr-calc)
         if (move === "MOVE_ACUPRESSURE") {
           if (!TARGETING_PARTNER()) {
             // Used on itself a quarter of the time (the per-slot roll).
@@ -366,6 +429,7 @@ export function AIScript_Positives(
         break;
       case "EFFECT_EVASION_UP_2":
       case "EFFECT_MINIMIZE":
+        if (RADICAL_RED()) break;
         if (atkAbility !== "ABILITY_CONTRARY" && GoodIdeaToRaiseEvasionAgainst(bankAtk, bankDef, 2)) {
           lbl = "AI_EVASION_PLUS";
           continue dispatch;
@@ -376,7 +440,8 @@ export function AIScript_Positives(
         break;
 
       case "EFFECT_ATK_SPATK_UP":
-        if (atkAbility !== "ABILITY_CONTRARY") {
+        // Radical Red: no bonus for this effect (Fickle Beam there), nor ATK_ACC_UP or DEF_SPD_UP (per rr-calc).
+        if (atkAbility !== "ABILITY_CONTRARY" && !RADICAL_RED()) {
           lbl = "AI_WORK_UP";
           continue dispatch;
         }
@@ -392,7 +457,7 @@ export function AIScript_Positives(
         break;
 
       case "EFFECT_ATK_ACC_UP":
-        if (atkAbility !== "ABILITY_CONTRARY") {
+        if (atkAbility !== "ABILITY_CONTRARY" && !RADICAL_RED()) {
           if (RealPhysicalMoveInMoveset(bankAtk) && GoodIdeaToRaiseAttackAgainst(bankAtk, bankDef, 1)) {
             lbl = "AI_ATTACK_PLUS";
             continue dispatch;
@@ -404,7 +469,7 @@ export function AIScript_Positives(
         break;
 
       case "EFFECT_DEF_SPD_UP":
-        if (atkAbility !== "ABILITY_CONTRARY") {
+        if (atkAbility !== "ABILITY_CONTRARY" && !RADICAL_RED()) {
           if (GoodIdeaToRaiseSpeedAgainst(bankAtk, bankDef, 2, data.atkSpeed, data.defSpeed)) {
             // Quirk: a good idea to raise Speed scores it like an evasion boost.
             lbl = "AI_EVASION_PLUS";
@@ -697,6 +762,8 @@ export function AIScript_Positives(
             if (CalcSecondaryEffectChance(bankAtk, move, atkAbility) >= 60 || !Can2HKO(bankAtk, bankDef))
               INCREASE_STATUS_VIABILITY(3);
           }
+        } else if (RADICAL_RED() && move === "MOVE_DOUBLEIRONBASH" && IsUsefulToFlinchTarget(bankDef)) {
+          INCREASE_STATUS_VIABILITY(3); // Radical Red always likes Double Iron Bash's flinch (per rr-calc)
         }
         break;
 
@@ -724,9 +791,11 @@ export function AIScript_Positives(
       case "EFFECT_POISON":
       case "AI_POISON_CHECKS":
         if (!BadIdeaToPoison(bankDef, bankAtk)) {
+          // Radical Red: no Venom Drench, and Merciless is just Merciless (per rr-calc).
           if (MoveInMoveset("MOVE_VENOSHOCK", bankAtk) || MoveInMoveset("MOVE_BARBBARRAGE", bankAtk) ||
-            MoveEffectInMoveset("EFFECT_VENOM_DRENCH", bankAtk) ||
-            (atkAbility === "ABILITY_MERCILESS" && !SpeciesHasDrillBeak(GetProperAbilityPopUpSpecies(bankAtk))))
+            (!RADICAL_RED() && MoveEffectInMoveset("EFFECT_VENOM_DRENCH", bankAtk)) ||
+            (atkAbility === "ABILITY_MERCILESS" &&
+              (RADICAL_RED() || !SpeciesHasDrillBeak(GetProperAbilityPopUpSpecies(bankAtk)))))
             INCREASE_STATUS_VIABILITY(2);
           else if ((DoubleDamageWithStatusMoveInMovesetThatAffects(bankAtk, bankDef) ||
             (IS_DOUBLE() && DoubleDamageWithStatusMoveInMovesetThatAffects(data.bankAtkPartner, bankDef))) &&
@@ -767,6 +836,12 @@ export function AIScript_Positives(
 
       case "EFFECT_TRAP":
       case "AI_TRAP":
+        if (RADICAL_RED() && move === "MOVE_SALTCURE") {
+          // Radical Red: Salt Cure is this effect: +8 on a Water or Steel type, else +4 (per rr-calc).
+          if (MoveInMoveset("MOVE_RAPIDSPIN", bankDef) || IsOfType(bankDef, "Ghost")) break;
+          if (!IsSaltCured(bankDef)) INCREASE_VIABILITY(IsOfType(bankDef, "Water") || IsOfType(bankDef, "Steel") ? 8 : 4);
+          break;
+        }
         if (MoveInMoveset("MOVE_RAPIDSPIN", bankDef) || IsOfType(bankDef, "Ghost") || data.defStatus2 & C.STATUS2_WRAPPED) {
           break; // just an attack then
         } else if (ShouldTrap(bankAtk, bankDef, move, fightClass)) INCREASE_VIABILITY(7);
@@ -809,7 +884,7 @@ export function AIScript_Positives(
           }
         } else {
           if (ShouldSetUpScreens(bankAtk, bankDef, move)) {
-            if (IsClassScreener(fightClass)) INCREASE_VIABILITY(7);
+            if (IsClassScreener(fightClass)) INCREASE_VIABILITY(RADICAL_RED() ? 15 : 7); // Radical Red +15 (per rr-calc)
             else if (IsClassDoublesTeamSupport(fightClass)) INCREASE_VIABILITY(15);
             else INCREASE_STATUS_VIABILITY(2);
           }
@@ -851,7 +926,10 @@ export function AIScript_Positives(
         break;
       case "AI_SPEED_MINUS":
         if (IS_SINGLE()) {
-          if (GoodIdeaToLowerSpeed(bankDef, bankAtk, move, 1)) INCREASE_VIABILITY(3); // above the strongest move
+          // Radical Red: a speed-lowering attack gets this on half the rolls (per rr-calc).
+          if (GoodIdeaToLowerSpeed(bankDef, bankAtk, move, 1) &&
+            (!RADICAL_RED() || moveEffect !== "EFFECT_SPEED_DOWN_HIT" || G.rng.below(2, 1)))
+            INCREASE_VIABILITY(3); // above the strongest move
         } else {
           if (!IsClearBodyAbility(defAbility) && defAbility !== "ABILITY_CONTRARY" &&
             AI_STAT_CAN_FALL(bankDef, C.STAT_STAGE_SPEED))
@@ -965,6 +1043,11 @@ export function AIScript_Positives(
         const newHealth = toU16(idiv(G.battleMons[bankAtk].hp + G.battleMons[bankDef].hp, 2));
         const healthBenchmark = toU16(idiv(G.battleMons[bankAtk].hp * 12, 10));
 
+        if (RADICAL_RED()) {
+          // Radical Red: only a staller, when the split heals it enough (per rr-calc).
+          if (newHealth > healthBenchmark && IsClassStall(fightClass)) INCREASE_STATUS_VIABILITY(2);
+          break;
+        }
         if (newHealth > healthBenchmark) {
           lbl = "AI_DRAIN_HP_CHECK";
           continue dispatch;
@@ -986,7 +1069,7 @@ export function AIScript_Positives(
             if (Can2HKO(bankDef, bankAtk)) break;
           }
           INCREASE_STATUS_VIABILITY(1);
-        } else {
+        } else if (!RADICAL_RED()) { // Radical Red: only Laser Focus (per rr-calc)
           if (OHKOMoveInMovesetThatAffects(bankAtk, bankDef, data)) INCREASE_STATUS_VIABILITY(2);
         }
         break;
@@ -1149,6 +1232,19 @@ export function AIScript_Positives(
             break;
 
           case "MOVE_KINGSSHIELD":
+            if (RADICAL_RED()) {
+              // Radical Red: an Aegislash in Blade Forme uses it half the time it can; otherwise it's a Protect
+              // (per rr-calc).
+              if (atkAbility === "ABILITY_STANCECHANGE" && data.atkSpecies === "SPECIES_AEGISLASH_BLADE" &&
+                !IsBankIncapacitated(bankDef) && G.rng.below(2, 1)) {
+                if (IsClassStall(fightClass)) INCREASE_VIABILITY(3);
+                else if (IS_DOUBLE()) INCREASE_VIABILITY(19);
+                else INCREASE_STATUS_VIABILITY(3);
+                break;
+              }
+              lbl = "PROTECT_CHECKS";
+              continue dispatch;
+            }
             // Aegislash's own logic.
             if (atkAbility === "ABILITY_STANCECHANGE" && !IsBankIncapacitated(bankDef)) {
               if (data.atkSpecies === "SPECIES_AEGISLASH_BLADE" ||
@@ -1366,6 +1462,10 @@ export function AIScript_Positives(
           case "MOVE_BATONPASS":
             if (IsClassBatonPass(fightClass)) INCREASE_VIABILITY(3);
             break;
+
+          case "MOVE_SHEDTAIL": // Radical Red: +3 with someone to pass to (per rr-calc)
+            if (RADICAL_RED() && HasMonToSwitchTo(bankAtk)) INCREASE_VIABILITY(3);
+            break;
         }
         break;
       case "PIVOT_CHECK":
@@ -1381,13 +1481,19 @@ export function AIScript_Positives(
             INCREASE_VIABILITY(7);
           }
         } else {
-          if (!HasMonToSwitchTo(bankAtk)) break;
-
-          if (GetMonAbility(GetBankPartyData(bankAtk)) === "ABILITY_INTIMIDATE" && MoveSplitOnTeam(bankDef, C.SPLIT_PHYSICAL)) {
-            if (IsClassDoublesUtility(fightClass)) INCREASE_VIABILITY(16);
-            else if (IsClassDoublesAllOutAttacker(fightClass)) INCREASE_VIABILITY(18);
+          if (HasMonToSwitchTo(bankAtk)) {
+            if (GetMonAbility(GetBankPartyData(bankAtk)) === "ABILITY_INTIMIDATE" && MoveSplitOnTeam(bankDef, C.SPLIT_PHYSICAL)) {
+              if (IsClassDoublesUtility(fightClass)) INCREASE_VIABILITY(16);
+              else if (IsClassDoublesAllOutAttacker(fightClass)) INCREASE_VIABILITY(18);
+            }
+            // Radical Red: Teleport under Trick Room +9 (per rr-calc).
+            if (RADICAL_RED() && move === "MOVE_TELEPORT" && IsTrickRoomActive()) INCREASE_VIABILITY(9);
           }
         }
+        // Radical Red: a Zero Form Palafin always wants to switch out with these effects, +18 (per rr-calc).
+        if (RADICAL_RED() && data.atkSpecies === "SPECIES_PALAFIN" &&
+          (moveEffect === "EFFECT_BATON_PASS" || moveEffect === "EFFECT_TELEPORT"))
+          INCREASE_VIABILITY(18);
         break;
 
       case "EFFECT_PURSUIT":
@@ -1591,7 +1697,7 @@ export function AIScript_Positives(
         break;
 
       case "EFFECT_MEMENTO":
-        if (move === "MOVE_MEMENTO") DECREASE_VIABILITY(5);
+        if (move === "MOVE_MEMENTO" && !RADICAL_RED()) DECREASE_VIABILITY(5); // Radical Red: no change (per rr-calc)
         break;
 
       case "EFFECT_FOLLOW_ME":
@@ -1620,9 +1726,13 @@ export function AIScript_Positives(
           }
         }
 
-        // Not against an unlocked choice user. (Reads the unignored ability from data.)
-        if (IsChoiceItemEffectOrAbility(data.defItemEffect, data.defAbility) && G.battleStruct.choicedMove[bankDef] === "MOVE_NONE")
-          break;
+        if (RADICAL_RED()) {
+          // Radical Red: +8 against any foe with a status move, and no Choice-item check (per rr-calc).
+          if (StatusMoveInMoveset(bankDef)) INCREASE_VIABILITY(8);
+        } else if (IsChoiceItemEffectOrAbility(data.defItemEffect, data.defAbility) &&
+          G.battleStruct.choicedMove[bankDef] === "MOVE_NONE") {
+          break; // not against an unlocked choice user (reads the unignored ability from data)
+        }
 
         if (SPLIT(predictedMove) === C.SPLIT_STATUS || IsClassGoodToTaunt(GetBankFightingStyle(bankDef)))
           INCREASE_STATUS_VIABILITY(3);
@@ -1836,10 +1946,12 @@ export function AIScript_Positives(
       case "EFFECT_REFRESH":
       case "AI_REFRESH":
         if (move === "MOVE_PSYCHOSHIFT") {
-          // Score the status it would pass on. (FROSTBITE is off, so freeze isn't one of them.)
+          // Score the status it would pass on. (FROSTBITE is off in Unbound, so freeze isn't one of them; Radical Red
+          // has FROSTBITE, so frostbite is.)
           if (data.atkStatus1 & C.STATUS1_PSN_ANY) lbl = "AI_POISON_CHECKS";
           else if (data.atkStatus1 & C.STATUS1_BURN) lbl = "AI_BURN_CHECKS";
           else if (data.atkStatus1 & C.STATUS1_PARALYSIS) lbl = "AI_PARALYZE_CHECKS";
+          else if (RADICAL_RED() && data.atkStatus1 & C.STATUS1_FREEZE) lbl = "AI_FREEZE_CHECKS";
           else if (ATTACKER_ASLEEP()) lbl = "AI_SLEEP_CHECKS";
           else break;
           continue dispatch;
@@ -1951,7 +2063,9 @@ export function AIScript_Positives(
             break;
 
           case "MOVE_HEARTSWAP":
-            if (GoodIdeaToSwapStatStages(bankAtk, bankDef)) INCREASE_STATUS_VIABILITY(2);
+            if (RADICAL_RED()) { // CFRU's older rule (per rr-calc)
+              if (RRGoodIdeaToHeartSwap(bankAtk, bankDef)) INCREASE_STATUS_VIABILITY(1);
+            } else if (GoodIdeaToSwapStatStages(bankAtk, bankDef)) INCREASE_STATUS_VIABILITY(2);
             break;
 
           case "MOVE_SPEEDSWAP":
@@ -1996,7 +2110,8 @@ export function AIScript_Positives(
         break;
 
       case "EFFECT_SMACK_DOWN":
-        if (CheckGrounding(bankDef) !== C.GROUNDED) INCREASE_VIABILITY(3);
+        // Radical Red: only on half the rolls (per rr-calc).
+        if (CheckGrounding(bankDef) !== C.GROUNDED && (!RADICAL_RED() || G.rng.below(2, 1))) INCREASE_VIABILITY(3);
         break;
 
       case "EFFECT_REMOVE_TARGET_STAT_CHANGES":
@@ -2043,7 +2158,7 @@ export function AIScript_Positives(
 
       case "EFFECT_PLEDGE":
         if (IS_DOUBLE()) {
-          if (MoveEffectInMoveset("EFFECT_PLEDGE", data.bankAtkPartner)) INCREASE_VIABILITY(3);
+          if (MoveEffectInMoveset("EFFECT_PLEDGE", data.bankAtkPartner)) INCREASE_VIABILITY(RADICAL_RED() ? 20 : 3); // RR +20
         }
         break;
 
@@ -2076,7 +2191,7 @@ export function AIScript_Positives(
                 if (MoveInMovesetWithAccuracyLessThan(bankAtk, bankDef, 90, false)) INCREASE_STATUS_VIABILITY(2);
                 else INCREASE_STATUS_VIABILITY(1);
               }
-            } else {
+            } else if (!RADICAL_RED()) { // Radical Red: nothing once Gravity is up (per rr-calc)
               if (atkAbility === "ABILITY_LEVITATE" || IsFloatingWithMagnetism(bankAtk)) INCREASE_STATUS_VIABILITY(2); // undo it
             }
             break;
@@ -2109,8 +2224,24 @@ export function AIScript_Positives(
           }
         }
         break;
-      case "AI_FREEZE_CHECKS": // FROSTBITE is off
-        viability = IncreaseFreezeViability(viability, fightClass, bankAtk, bankDef);
+      case "AI_FREEZE_CHECKS":
+        if (!RADICAL_RED()) {
+          viability = IncreaseFreezeViability(viability, fightClass, bankAtk, bankDef); // FROSTBITE is off in Unbound
+          break;
+        }
+        // Radical Red is built with FROSTBITE: scored like a burn, against special attackers.
+        if (!BadIdeaToFreeze(bankDef, bankAtk)) {
+          if ((IsClassDoublesUtility(fightClass) || IsClassDoublesTeamSupport(fightClass)) && SpecialMoveInMoveset(bankDef))
+            INCREASE_VIABILITY(11);
+          else if (CalcMoveSplit(predictedMove, bankDef, bankAtk) === C.SPLIT_SPECIAL &&
+            MoveKnocksOutXHits(predictedMove, bankDef, bankAtk, 1))
+            INCREASE_STATUS_VIABILITY(3);
+          else if (DoubleDamageWithStatusMoveInMovesetThatAffects(bankAtk, bankDef) ||
+            (IS_DOUBLE() && DoubleDamageWithStatusMoveInMovesetThatAffects(data.bankAtkPartner, bankDef)) ||
+            MoveInMoveset("MOVE_BITTERMALICE", bankAtk) || SpecialMoveInMoveset(bankDef))
+            INCREASE_STATUS_VIABILITY(2);
+          else INCREASE_STATUS_VIABILITY(1);
+        }
         break;
 
       case "EFFECT_FEINT":
@@ -2249,6 +2380,14 @@ export function AIScript_Positives(
         }
         break;
 
+      case "EFFECT_LAST_RESORT":
+        // Radical Red gives Sky Drop this effect; scored as Sky Drop (per rr-calc).
+        if (RADICAL_RED() && move === "MOVE_SKYDROP") {
+          lbl = "EFFECT_SKY_DROP";
+          continue dispatch;
+        }
+        break;
+
       case "EFFECT_SKY_DROP":
         if (IS_SINGLE()) {
           if (IsClassSweeper(fightClass) && IsTakingSecondaryDamage(bankDef, false)) INCREASE_VIABILITY(3);
@@ -2264,8 +2403,9 @@ export function AIScript_Positives(
   if (moveSplit !== C.SPLIT_STATUS)
     viability = DamageMoveViabilityIncrease(bankAtk, bankDef, move, viability, fightClass, predictedMove, atkAbility, defAbility, data);
 
-  // FROSTBITE is off: a frozen attacker likes moves that thaw it.
-  if (data.atkStatus1 & C.STATUS1_FREEZE && gSpecialMoveFlags(move).gMovesCanUnfreezeAttacker) {
+  // A frozen attacker likes moves that thaw it. (FROSTBITE is off in Unbound. Radical Red has FROSTBITE, which would
+  // compile this out, but per rr-calc its AI keeps the bonus, with its own move table.)
+  if (data.atkStatus1 & C.STATUS1_FREEZE && MoveThawsAttacker(move)) {
     if (G.battleTypeFlags & C.BATTLE_TYPE_DOUBLE) INCREASE_VIABILITY(20); // the real doubles flag here
     else INCREASE_VIABILITY(10);
   }
@@ -2374,8 +2514,8 @@ export function AIScript_SemiSmart(
         GetAIAbility(bankDef, bankAtk, IsValidMovePrediction(bankDef, bankAtk)), data);
     }
 
-    // FROSTBITE is off.
-    if (data.atkStatus1 & C.STATUS1_FREEZE && gSpecialMoveFlags(move).gMovesCanUnfreezeAttacker) {
+    // FROSTBITE is off in Unbound; Radical Red keeps it too (see AIScript_Positives).
+    if (data.atkStatus1 & C.STATUS1_FREEZE && MoveThawsAttacker(move)) {
       if (G.battleTypeFlags & C.BATTLE_TYPE_DOUBLE) viability = IncreaseViability(viability, 20);
       else viability = IncreaseViability(viability, 10);
     }

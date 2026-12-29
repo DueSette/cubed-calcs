@@ -1,6 +1,7 @@
 // Spot checks for Unbound's move side effects. Chances are one point above the listed ones: CFRU rolls
 // Random() % 100 <= chance (see moveEffects.ts).
 
+import "./install.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { moveEffects } from "./moveEffects.ts";

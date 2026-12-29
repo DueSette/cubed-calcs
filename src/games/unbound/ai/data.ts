@@ -4,10 +4,10 @@
 
 import {
   species as speciesData, moves as movesData, items as itemsData, trainers as trainersData, typeChart,
-} from "../../../data/unbound.ts";
+} from "../../cfru/data.ts";
 import tablesJson from "../../../../data-source/generated/unbound-ai/tables.json" with { type: "json" };
 import type { Item, Move, Species, Trainer } from "../../../data/types.ts";
-import { C, TYPE_NAMES } from "./state.ts";
+import { C, RADICAL_RED, TYPE_NAMES } from "./state.ts";
 
 interface MoveExtra {
   zPower: number;
@@ -96,6 +96,12 @@ const NONE_MOVE: BattleMove = {
   effect: "EFFECT_HIT", power: 0, type: "Normal", accuracy: 0, pp: 0, secondaryEffectChance: 0, target: 0,
   priority: 0, flags: 0, z_move_power: 0, split: C.SPLIT_PHYSICAL, z_move_effect: 0,
 };
+/** Radical Red puts these moves on effect numbers CFRU leaves blank (EFFECT_BLANK_xxx); read them as CFRU's effect
+ * for the move (Dark Hole and Sappy Seed keep theirs: no CFRU equivalent). */
+const RR_BLANK_EFFECT_MOVES: Record<string, string> = {
+  MOVE_EXPANDINGFORCE: "EFFECT_HIT", MOVE_GRASSYGLIDE: "EFFECT_HIT", MOVE_RISINGVOLTAGE: "EFFECT_HIT",
+  MOVE_POLTERGEIST: "EFFECT_POLTERGEIST",
+};
 const moveCache = new Map<string, BattleMove>();
 /** gBattleMoves[move]. Unknown moves read as MOVE_NONE's entry. Treat the result as read-only. */
 export function gBattleMoves(move: string): BattleMove {
@@ -105,7 +111,7 @@ export function gBattleMoves(move: string): BattleMove {
   const x = tables.moveExtra[move];
   if (d) {
     m = {
-      effect: d.effect, power: d.power, type: d.type, accuracy: d.accuracy, pp: d.pp,
+      effect: RADICAL_RED() ? (RR_BLANK_EFFECT_MOVES[move] ?? d.effect) : d.effect, power: d.power, type: d.type, accuracy: d.accuracy, pp: d.pp,
       secondaryEffectChance: d.secondaryEffectChance, target: C[d.target] ?? 0, priority: d.priority,
       flags: flagBits(d.flags), z_move_power: x?.zPower ?? 0, split: SPLITS[d.category] ?? C.SPLIT_PHYSICAL,
       z_move_effect: x?.zEffect ?? 0,
@@ -141,8 +147,40 @@ function flagLookup(lists: Record<string, string[]>) {
     return r;
   };
 }
+const cfruMoveFlags = flagLookup(tables.moveTables);
+/** Radical Red: the move tables its data carries as move flags (read from the ROM by rr-calc), so its 68 new moves and
+ * its own lists (e.g. which moves Sheer Force boosts) come from the game, not from CFRU's tables. */
+const RR_FLAG_TABLES: [string, string][] = [
+  ["FLAG_SOUND", "gSoundMoves"], ["FLAG_IRON_FIST_BOOST", "gPunchingMoves"],
+  ["FLAG_SHEER_FORCE_BOOST", "gSheerForceBoostedMoves"], ["FLAG_DANCE", "gDanceMoves"], ["FLAG_POWDER", "gPowderMoves"],
+  ["FLAG_BALLISTIC", "gBallBombMoves"], ["FLAG_STRONG_JAW_BOOST", "gBitingMoves"],
+  ["FLAG_MEGA_LAUNCHER_BOOST", "gPulseAuraMoves"], ["FLAG_HIGH_CRIT", "gHighCriticalChanceMoves"],
+  ["FLAG_ALWAYS_CRIT", "gAlwaysCriticalMoves"], ["FLAG_TWO_TO_FIVE_STRIKES", "gTwoToFiveStrikesMoves"],
+  ["FLAG_TWO_STRIKES", "gTwoStrikesMoves"], ["FLAG_THAW_USER", "gMovesCanUnfreezeAttacker"],
+  ["FLAG_HIT_IN_SUBSTITUTE", "gSubstituteBypassMoves"], ["FLAG_DMG_MINIMIZE", "gAlwaysHitWhenMinimizedMoves"],
+  ["FLAG_STAT_STAGES_IGNORED", "gIgnoreStatChangesMoves"], ["FLAG_TARGET_ABILITY_IGNORED", "gMoldBreakerMoves"],
+];
+let rrFlagsSeen: boolean | undefined;
+/** Whether the installed move data carries Radical Red's ROM flags (tests that run RR rules on Unbound's data don't). */
+function dataHasRRFlags(): boolean {
+  rrFlagsSeen ??= Object.values(movesData).some((m) => m.flags?.includes("FLAG_SLICING"));
+  return rrFlagsSeen;
+}
+const rrMoveFlagCache = new Map<string, Record<string, boolean>>();
 /** gSpecialMoveFlags[move].gPowderMoves etc. (the C list names). */
-export const gSpecialMoveFlags = flagLookup(tables.moveTables);
+export function gSpecialMoveFlags(move: string): Record<string, boolean> {
+  const base = cfruMoveFlags(move);
+  if (!RADICAL_RED()) return base;
+  const d = movesData[move];
+  if (!d || !dataHasRRFlags()) return base; // Z-Moves and Max Moves keep CFRU's lists
+  let r = rrMoveFlagCache.get(move);
+  if (!r) {
+    r = { ...base };
+    for (const [flag, table] of RR_FLAG_TABLES) r[table] = d.flags.includes(flag);
+    rrMoveFlagCache.set(move, r);
+  }
+  return r;
+}
 /** gSpecialAbilityFlags[ability].gMoldBreakerIgnoredAbilities etc. */
 export const gSpecialAbilityFlags = flagLookup(tables.abilityTables);
 /** gSpecialSpeciesFlags[species].telekinesisBan etc. */
@@ -234,6 +272,8 @@ export const itemData = (item: string): Item | undefined => itemsData[item];
 /** gFlingTable[item]: { power, effect: MOVE_EFFECT_* }; unlisted items are {0, 0} (the C treats 0 as 30 BP). */
 export const gFlingTable = (item: string) => {
   const f = tables.flingTable[item];
+  // Snowball's Fling freeze is UNBOUND-only (item_tables.c): Radical Red's Snowball has no effect.
+  if (RADICAL_RED() && item === "ITEM_SNOWBALL") return { power: f?.[0] ?? 0, effect: 0 };
   return { power: f?.[0] ?? 0, effect: f?.[1] ?? 0 };
 };
 

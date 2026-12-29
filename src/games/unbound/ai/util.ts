@@ -7,6 +7,7 @@ import {
   ABILITY, SPECIES, ITEM, SIDE, PARTNER, FOE, STAT_STAGE, setStatStage, BATTLER_ALIVE, BATTLER_SEMI_INVULNERABLE,
   IS_DOUBLE_BATTLE, IS_SINGLE_BATTLE, ABILITY_ON_OPPOSING_FIELD, GetBattlerAtPosition, gBitTable, emptyDamageCalc,
   toS8, toU8, toU16, toU32, mulU32, idiv, udivsi, STAT_STAGE_MAX,
+  RADICAL_RED,
 } from "./state.ts";
 import type { DamageCalc, Pokemon } from "./state.ts";
 import { gBattleMoves, gBaseStats, gSpecialMoveFlags, gSpecialAbilityFlags } from "./data.ts";
@@ -28,7 +29,7 @@ import {
   WillPoltergeistFail, IsRaidBattle, CheckGrounding, CheckMonGrounding, CalculatePPWithBonus,
   DoesProtectionMoveBlockMove, GetMonItemEffect, ItemEffectIgnoresSunAndRain, ReplaceWithZMoveRuntime,
   GetMaxMoveByMove, CanBeTrapped, ITEM_EFFECT, IsTrappedByAbility, IsFairyLockActive, GetSandstormDamage,
-  GetHailDamage, GetNightmareDamage, GetTrapDamage, GetLeechSeedDamage, GetPoisonDamage, GetBurnDamage,
+  GetHailDamage, GetNightmareDamage, GetTrapDamage, GetLeechSeedDamage, GetPoisonDamage, GetBurnDamage, GetFrostbiteDamage,
   GetCurseDamage, GetSeaOfFireDamage, GetBadDreamsDamage, GetSplintersDamage, GetBadThoughtsDamage,
   GetGMaxVineLashDamage, GetGMaxWildfireDamage, GetGMaxCannonadeDamage, GetGMaxVolcalithDamage, IsConfused,
   CanNeverMakeContact, CanMonNeverMakeContact, BankHasRainbow, GetBankMegaFormAbility, IsMoxieAbility,
@@ -252,6 +253,7 @@ export function Can2HKOWithChipDamage(bankAtk: number, bankDef: number): boolean
 /** Is checkMove one of the KOing moves (going first if checkGoingFirst) with the best accuracy (then priority,
  * Pursuit, contact) that bankAtk has? */
 export function MoveKnocksOutPossiblyGoesFirstWithBestAccuracy(checkMove: string, bankAtk: number, bankDef: number, checkGoingFirst: boolean): boolean {
+  if (RADICAL_RED()) return rrMoveKnocksOutPossiblyGoesFirstWithBestAccuracy(checkMove, bankAtk, bankDef, checkGoingFirst);
   let bestAcc = 0;
   let bestPriority = 0;
   let perfectMoves = 0;
@@ -336,6 +338,65 @@ export function MoveKnocksOutPossiblyGoesFirstWithBestAccuracy(checkMove: string
     }
   }
 
+  return false;
+}
+
+/** Radical Red's PriorityMoveInMoveset (per rr-calc): the highest priority level among the side's usable moves,
+ * Extreme Speed 2, a Triage draining move 3, a +1 move (or a Blazing Soul Fire / Gale Wings Flying move at full HP) 1. */
+function rrPriorityMoveInMoveset(bank: number): number {
+  let best = 0;
+  const moveLimitations = toU8(CheckMoveLimitations(bank, 0, 0xff));
+  const fullHP = G.battleMons[bank].hp === G.battleMons[bank].maxHP;
+  const ability = ABILITY(bank);
+  for (let i = 0; i < MAX_MON_MOVES; ++i) {
+    const move = GetBattleMonMove(bank, i);
+    if (move === "MOVE_NONE") break;
+    if (gBitTable(i) & moveLimitations) continue;
+    const data = gBattleMoves(move);
+    let p = 0;
+    if (move === "MOVE_EXTREMESPEED") p = 2;
+    else if (ability === "ABILITY_TRIAGE" && data.effect === "EFFECT_ABSORB") p = 3;
+    else if (data.priority === 1 || (fullHP && ((ability === "ABILITY_BLAZINGSOUL" && data.type === "Fire")
+      || (ability === "ABILITY_GALEWINGS" && data.type === "Flying")))) p = 1;
+    best = Math.max(best, p);
+  }
+  return best;
+}
+
+/** Radical Red's older MoveKnocksOutPossiblyGoesFirstWithBestAccuracy (per rr-calc): the KOing moves with the best
+ * accuracy; on a tie the new move joins them when its priority is no higher than the last one's, or when a plain
+ * priority-0 move would already go first and its priority is below the foe's best priority; no Pursuit, contact or
+ * multi-hit rules, and a human-like attacker isn't treated apart. */
+function rrMoveKnocksOutPossiblyGoesFirstWithBestAccuracy(checkMove: string, bankAtk: number, bankDef: number, checkGoingFirst: boolean): boolean {
+  const moveLimitations = toU8(CheckMoveLimitations(bankAtk, 0, AdjustMoveLimitationFlagsForAI(bankAtk)));
+  let best = 0;
+  let bestAcc = 0;
+  let last = "MOVE_NONE";
+  for (let i = 0; i < MAX_MON_MOVES; ++i) {
+    let currMove = GetBattleMonMove(bankAtk, i);
+    if (currMove === "MOVE_NONE") break;
+    currMove = TryReplaceMoveWithZMove(bankAtk, bankDef, currMove);
+    if (gBitTable(i) & moveLimitations) continue;
+    let acc = toU16(CalcAIAccuracy(currMove, bankAtk, bankDef));
+    if (acc === 0xffff) acc = 100;
+    if (checkGoingFirst && !MoveWouldHitFirst(currMove, bankAtk, bankDef)) continue;
+    if (!MoveKnocksOutXHits(currMove, bankAtk, bankDef, 1)) continue;
+    if ((MoveWillHit(currMove, bankAtk, bankDef) && bestAcc <= 99) || acc > bestAcc) {
+      best = gBitTable(i);
+      bestAcc = acc;
+      last = currMove;
+    } else if (acc === bestAcc) {
+      const mine = toS8(PriorityCalc(bankAtk, C.ACTION_USE_MOVE, currMove));
+      if (mine <= toS8(PriorityCalc(bankAtk, C.ACTION_USE_MOVE, last))
+        || (MoveWouldHitBeforeOtherMove("MOVE_TACKLE", bankAtk, IsValidMovePrediction(bankDef, bankAtk), bankDef)
+          && mine < rrPriorityMoveInMoveset(bankDef)))
+        best |= gBitTable(i);
+      else best = gBitTable(i);
+      last = currMove;
+    }
+  }
+  for (let i = 0; i < MAX_MON_MOVES; ++i)
+    if (best & gBitTable(i) && G.battleMons[bankAtk].moves[i] === checkMove) return true;
   return false;
 }
 
@@ -798,7 +859,7 @@ export function UpdateBestDoubleKillingMoveScore(bankAtk: number, bankDef: numbe
     if (moveTarget & C.MOVE_TARGET_ALL && RangeMoveCanHurtPartner(move, bankAtk, bankAtkPartner)) {
       const status1 = toU8(G.battleMons[bankAtkPartner].status1);
       if ((status1 & C.STATUS1_SLEEP) <= 1 // partner will be awake to act
-        && !(status1 & C.STATUS1_FREEZE)
+        && (RADICAL_RED() || !(status1 & C.STATUS1_FREEZE)) // FROSTBITE (Radical Red): a frostbitten partner acts
         && !G.disableStructs[bankAtkPartner].truantCounter) {
         if (partnerMove !== "MOVE_NONE") {
           const moveEffect = gBattleMoves(partnerMove).effect;
@@ -1033,6 +1094,12 @@ export function CalcFinalAIMoveDamage(move: string, bankAtk: number, bankDef: nu
   if (move === "MOVE_NONE" || numHits === 0 || gBattleMoves(move).power === 0) return 0;
 
   if (SPLIT(move) !== C.SPLIT_STATUS && IsDamagingMoveUnusable(move, bankAtk, bankDef)) return 0;
+
+  // Radical Red fills its damage numbers before it predicts moves (per rr-calc), so Sucker Punch (which needs a
+  // prediction) counts as 0, and so do the player's Counter, Mirror Coat and Metal Burst.
+  if (RADICAL_RED() && (gBattleMoves(move).effect === "EFFECT_SUCKER_PUNCH"
+    || (IsPlayerInControl(bankAtk) && (gBattleMoves(move).effect === "EFFECT_COUNTER" || gBattleMoves(move).effect === "EFFECT_MIRROR_COAT"))))
+    return 0;
 
   switch (gBattleMoves(move).effect) {
     case "EFFECT_0HKO":
@@ -1494,7 +1561,8 @@ export function MoveWouldHitBeforeOtherMove(moveAtk: string, bankAtk: number, mo
     const defPriority = toS8(PriorityCalc(bankDef, C.ACTION_USE_MOVE, moveDef));
 
     if (atkPriority > defPriority) return true;
-    else if (defPriority > atkPriority) return false;
+    // Radical Red goes on to the brackets and speeds when the other move has the higher priority (per rr-calc).
+    else if (defPriority > atkPriority && !RADICAL_RED()) return false;
   }
 
   // The AI knows when its Quick Claw activates.
@@ -1537,7 +1605,8 @@ export function IsBankAsleep(bank: number): boolean {
 export function IsBankIncapacitated(bank: number): boolean {
   if (IsBankAsleep(bank)) return true;
 
-  if (G.battleMons[bank].status1 & C.STATUS1_FREEZE) return true;
+  // FROSTBITE (Radical Red): the freeze bit is frostbite, which doesn't stop it acting (per rr-calc too).
+  if (!RADICAL_RED() && G.battleMons[bank].status1 & C.STATUS1_FREEZE) return true;
 
   if (G.battleMons[bank].status2 & C.STATUS2_RECHARGE
     || (ABILITY(bank) === "ABILITY_TRUANT" && G.disableStructs[bank].truantCounter !== 0))
@@ -2041,6 +2110,7 @@ function CalcSecondaryEffectDamage(bank: number): number {
       + GetLeechSeedDamage(bank)
       + GetPoisonDamage(bank, true)
       + GetBurnDamage(bank)
+      + (RADICAL_RED() ? GetFrostbiteDamage(bank) : 0) // FROSTBITE is on in Radical Red
       + GetCurseDamage(bank)
       + GetSeaOfFireDamage(bank)
       + GetBadDreamsDamage(bank)
@@ -2112,7 +2182,7 @@ export function HighChanceOfBeingImmobilized(bank: number): boolean {
   let odds = 100;
 
   if (G.battleMons[bank].status1 & C.STATUS1_PARALYSIS) odds = idiv(odds * 75, 100);
-  else if (G.battleMons[bank].status1 & C.STATUS1_FREEZE) odds = idiv(odds * 20, 100);
+  else if (!RADICAL_RED() && G.battleMons[bank].status1 & C.STATUS1_FREEZE) odds = idiv(odds * 20, 100); // not with FROSTBITE
 
   if (G.battleMons[bank].status2 & C.STATUS2_INFATUATION) odds = idiv(odds * 50, 100);
 
@@ -2134,6 +2204,11 @@ export function CalcSecondaryEffectChance(bank: number, move: string, ability: s
     if (ability === "ABILITY_SERENEGRACE") chance = toU16(chance * 2);
     if (BankHasRainbow(bank)) chance = toU16(chance * 2);
   }
+
+  // FROSTBITE (Radical Red): hail doubles the chance to inflict frostbite.
+  if (RADICAL_RED() && G.battleWeather & C.WEATHER_HAIL_ANY && WEATHER_HAS_EFFECT()
+    && (move === "MOVE_ICEFANG" || gBattleMoves(move).effect === "EFFECT_FREEZE_HIT"))
+    chance = toU16(chance * 2);
 
   return chance;
 }

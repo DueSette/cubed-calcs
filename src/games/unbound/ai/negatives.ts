@@ -10,6 +10,7 @@ import {
   G, C, SIDE, FOE, PARTNER, ABILITY, BATTLER_ALIVE, BATTLER_MAX_HP, IS_BLANK_TYPE, STAT_STAGE, AI_STAT_CAN_RISE,
   AI_STAT_CAN_FALL, ABILITY_ON_FIELD, GetBattlerAtPosition, MOVE_FFFF, PARTY_SIZE, idiv, udivsi, toU8, gBitTable,
   gRandomTurnNumberMod, typeId, STAT_ATK, STAT_DEF, STAT_SPEED, STAT_SPATK, STAT_SPDEF, STAT_ACC, STAT_EVASION,
+  RADICAL_RED, MAX_MON_MOVES, STAT_STAGE_MAX,
 } from "./state.ts";
 import type { AIScript } from "./state.ts";
 import {
@@ -35,7 +36,7 @@ import {
   BankHasTailwind, GetCamouflageType, CanUseLastResort, GetActualSpeciesWeight, WillPoltergeistFail, CountAliveMonsInBattle,
   IsMaxMoveWithWeatherEffect, IsMaxMoveWithTerrainEffect, IsMaxMoveWithMistyTerrainEffect,
   IsMaxMoveWithElectricTerrainEffect, IsMaxMoveWithConfusionEffect, IsMaxMoveWithEffect, IsMaxMoveWithStatusEffect,
-  IsMudSportActive, IsWaterSportActive, ITEM_EFFECT, VarGet,
+  IsMudSportActive, IsWaterSportActive, ITEM_EFFECT, VarGet, MoveInMoveset, DoesSleepClausePrevent, IsUproarBeingMade,
 } from "./bridge.ts";
 import {
   IsValidMovePrediction, TryReplaceMoveWithZMove, GetAIAbility, DamagingMoveInMoveset,
@@ -48,7 +49,7 @@ import {
   TeamFullyHealedMinusBank, MagicCoatableMovesInMoveset, GetStrongestMove, HasSnatchableMove,
   GetPokemonOnSideSpeedAverage, MoveTypeInMoveset, CountBanksPositiveStatStages, CountBanksNegativeStatStages,
   IsSuckerPunchOkayToUseThisRound, WillFaintFromWeatherSoon, IsCurrentWeatherPartnersWeather,
-  CalcSecondaryEffectChance, IncreaseViability, DecreaseViability,
+  CalcSecondaryEffectChance, IncreaseViability, DecreaseViability, MoveEffectInMoveset,
 } from "./util.ts";
 import {
   IncreaseDoublesDamageViability, ShouldProtect, IncreaseFoeProtectionViability, IncreaseAllyProtectionViability,
@@ -61,6 +62,77 @@ import {
 const AI_TRY_TO_KILL_RATE = 50;
 // OLD_PRANKSTER is off (Prankster status moves fail on Dark types); OKAY_WITH_AI_SUICIDE is on; FROSTBITE is off;
 // FLAG_WEIGHT_SPEED_BATTLE, ABILITY_QUEENLYMAJESTY and ABILITY_WHITESMOKE are not defined in Unbound's build.
+// Radical Red (RADICAL_RED()): FROSTBITE is on (the freeze bit is frostbite, which doesn't stop the Pokémon acting),
+// Unbound's VAR_GAME_DIFFICULTY isn't defined (its blocks are compiled out), and the AI differs in the places marked
+// "Radical Red" below, per rr-calc (src/js/trainer_ai.js, its Negatives part).
+
+// ---------- Radical Red's tables and helpers (per rr-calc) ----------
+
+/** RR's stat-lowering list for Contrary, Clear Body, Defiant and Competitive: CFRU's without Tickle, Play Nice and
+ * Venom Drench (rr-calc RR_STAT_LOWER_EFFECTS). */
+const RR_STAT_LOWERING_MOVE_EFFECTS: readonly string[] = [
+  "EFFECT_ATTACK_DOWN", "EFFECT_DEFENSE_DOWN", "EFFECT_SPEED_DOWN", "EFFECT_SPECIAL_ATTACK_DOWN",
+  "EFFECT_SPECIAL_DEFENSE_DOWN", "EFFECT_ACCURACY_DOWN", "EFFECT_EVASION_DOWN", "EFFECT_ATTACK_DOWN_2",
+  "EFFECT_DEFENSE_DOWN_2", "EFFECT_SPEED_DOWN_2", "EFFECT_SPECIAL_ATTACK_DOWN_2", "EFFECT_SPECIAL_DEFENSE_DOWN_2",
+  "EFFECT_ACCURACY_DOWN_2", "EFFECT_EVASION_DOWN_2",
+];
+/** RR's confusion list that Misty Terrain checks: the damaging confusion moves (Psybeam), not Confuse Ray. */
+const RR_CONFUSION_MOVE_EFFECTS: readonly string[] = ["EFFECT_CONFUSE_HIT", "EFFECT_SWAGGER", "EFFECT_FLATTER"];
+/** The moves Wind Rider takes (rr-calc's WIND_MOVES). */
+const RR_WIND_MOVES: ReadonlySet<string> = new Set([
+  "MOVE_AIRCUTTER", "MOVE_BLEAKWINDSTORM", "MOVE_BLIZZARD", "MOVE_FAIRYWIND", "MOVE_GUST", "MOVE_HEATWAVE",
+  "MOVE_HURRICANE", "MOVE_ICYWIND", "MOVE_PETALBLIZZARD", "MOVE_SANDSTORM", "MOVE_SANDSEARSTORM",
+  "MOVE_SPRINGTIDESTORM", "MOVE_TWISTER", "MOVE_WHIRLWIND", "MOVE_WILDBOLTSTORM", "MOVE_SONICSLASH",
+]);
+/** RR's recoil lists (rr-calc RECOIL_QUARTER / _THIRD / _HALF); an EFFECT_RECOIL move on none counts its whole damage. */
+const RR_RECOIL_QUARTER: ReadonlySet<string> = new Set([
+  "MOVE_TAKEDOWN", "MOVE_SUBMISSION", "MOVE_WILDCHARGE", "MOVE_HEADCHARGE", "MOVE_VOLTTACKLE",
+]);
+const RR_RECOIL_THIRD: ReadonlySet<string> = new Set([
+  "MOVE_DOUBLEEDGE", "MOVE_FLAREBLITZ", "MOVE_BRAVEBIRD", "MOVE_WOODHAMMER", "MOVE_DRACOBARRAGE", "MOVE_WAVECRASH",
+]);
+const RR_RECOIL_HALF: ReadonlySet<string> = new Set(["MOVE_HEADSMASH", "MOVE_LIGHTOFRUIN", "MOVE_CHLOROBLAST"]);
+
+const statLoweringEffects = () => (RADICAL_RED() ? RR_STAT_LOWERING_MOVE_EFFECTS : gStatLoweringMoveEffects);
+
+/** The freeze bit where it means "can't act": not in Radical Red (FROSTBITE). */
+const FREEZE_IMMOBILISES = () => (RADICAL_RED() ? 0 : C.STATUS1_FREEZE);
+
+/** CanStatBeLowered as RR's Negatives tests it: only Clear Body (White Smoke, Full Metal Body), and Hyper Cutter for
+ * Attack; then the stage (+6 with Contrary). */
+function CanStatBeLoweredNeg(statId: number, bankDef: number, bankAtk: number, defAbility: string): boolean {
+  if (!RADICAL_RED()) return CanStatBeLowered(statId, bankDef, bankAtk, defAbility);
+  if (defAbility === "ABILITY_CLEARBODY" || defAbility === "ABILITY_WHITESMOKE" || defAbility === "ABILITY_FULLMETALBODY"
+    || (statId === STAT_ATK && defAbility === "ABILITY_HYPERCUTTER"))
+    return false;
+  return defAbility === "ABILITY_CONTRARY" ? STAT_STAGE(bankDef, statId) < STAT_STAGE_MAX : STAT_STAGE(bankDef, statId) > 0;
+}
+
+/** RR: any physical attack but Counter (rr-calc hasPhysicalAttack; usability isn't checked). */
+function rrPhysicalAttackInMoveset(bank: number): boolean {
+  for (let i = 0; i < MAX_MON_MOVES; ++i) {
+    const m = G.battleMons[bank].moves[i];
+    if (m !== "MOVE_NONE" && CalcMoveSplit(m, bank, bank) === C.SPLIT_PHYSICAL && gBattleMoves(m).power !== 0
+      && gBattleMoves(m).effect !== "EFFECT_COUNTER")
+      return true;
+  }
+  return false;
+}
+
+/** RR's CanRest: Insomnia (and its clone Vital Spirit) doesn't stop it; Purifying Salt does. */
+function CanRestNeg(bank: number): boolean {
+  if (!RADICAL_RED()) return CanRest(bank);
+  const ability = ABILITY(bank);
+  if (ability === "ABILITY_PURIFYINGSALT") return false;
+  if (ability !== "ABILITY_INSOMNIA" && ability !== "ABILITY_VITALSPIRIT") return CanRest(bank);
+  // CanRest's checks before the ability ones.
+  return !BATTLER_MAX_HP(bank)
+    && !(G.terrainType === C.ELECTRIC_TERRAIN && IsAffectedByElectricTerrain(bank))
+    && !(G.terrainType === C.MISTY_TERRAIN && CheckGrounding(bank))
+    && !(G.battleMons[bank].status1 & C.STATUS1_SLEEP)
+    && !DoesSleepClausePrevent(bank)
+    && !IsUproarBeingMade();
+}
 
 // ---------- This file's macros ----------
 
@@ -203,7 +275,8 @@ export function AIScript_Negatives(bankAtk: number, bankDef: number, originalMov
     if (G.ai.aiFlags >>> 0 === C.AI_SCRIPT_CHECK_BAD_MOVE) {
       let killRate = AI_TRY_TO_KILL_RATE;
 
-      if (VarGet(C.VAR_GAME_DIFFICULTY) === C.OPTIONS_EASY_DIFFICULTY)
+      if (!RADICAL_RED() // Radical Red has no VAR_GAME_DIFFICULTY
+        && VarGet(C.VAR_GAME_DIFFICULTY) === C.OPTIONS_EASY_DIFFICULTY)
         killRate = idiv(AI_TRY_TO_KILL_RATE, 5);
 
       if (gRandomTurnNumberMod(100) < killRate
@@ -227,6 +300,13 @@ export function AIScript_Negatives(bankAtk: number, bankDef: number, originalMov
     // Powder moves (no return: absorbing abilities can lower it further).
     if (specialMoveFlags.gPowderMoves && !IsAffectedByPowder(bankDef))
       DECREASE_VIABILITY(10);
+
+    // Radical Red: a Ground move (status ones too) can't be chosen into a foe in the air, except Thousand Arrows,
+    // Bonemerang, a Bone Zone user or a Mold Breaker; Levitate is left to the checks below (per rr-calc).
+    if (RADICAL_RED() && moveType === "Ground" && CheckGrounding(bankDef) !== C.GROUNDED
+      && move !== "MOVE_THOUSANDARROWS" && move !== "MOVE_BONEMERANG" && data.atkAbility !== "ABILITY_BONEZONE"
+      && NO_MOLD_BREAKERS(data.atkAbility, move) && ABILITY(bankDef) !== "ABILITY_LEVITATE")
+      return 0;
 
     if (specialMoveFlags.gDynamaxBannedMoves && IsDynamaxed(bankDef)) {
       DECREASE_VIABILITY(10);
@@ -273,6 +353,56 @@ export function AIScript_Negatives(bankAtk: number, bankDef: number, originalMov
               DECREASE_VIABILITY(20);
               return viability;
             }
+          }
+          break;
+
+        // Radical Red's Gen 9 abilities (per rr-calc).
+        case "ABILITY_EARTHEATER":
+          if (RADICAL_RED() && moveType === "Ground" && !TARGETING_PARTNER()) {
+            DECREASE_VIABILITY(20);
+            return viability;
+          }
+          break;
+
+        case "ABILITY_WELLBAKEDBODY":
+          if (RADICAL_RED() && moveType === "Fire" && !TARGETING_PARTNER()) {
+            DECREASE_VIABILITY(20);
+            return viability;
+          }
+          break;
+
+        case "ABILITY_MOUNTAINEER":
+          if (RADICAL_RED() && moveType === "Rock" && moveSplit !== C.SPLIT_STATUS) {
+            DECREASE_VIABILITY(20);
+            return viability;
+          }
+          break;
+
+        case "ABILITY_WINDRIDER":
+          if (RADICAL_RED() && RR_WIND_MOVES.has(move)) {
+            DECREASE_VIABILITY(10);
+            return viability;
+          }
+          break;
+
+        case "ABILITY_GOODASGOLD":
+          if (RADICAL_RED() && moveSplit === C.SPLIT_STATUS && (moveTarget & ~C.MOVE_TARGET_BOTH) === 0) {
+            DECREASE_VIABILITY(20);
+            return viability;
+          }
+          break;
+
+        case "ABILITY_PURIFYINGSALT":
+          if (RADICAL_RED() && CheckTableForMovesEffect(move, gSetStatusMoveEffects)) {
+            DECREASE_VIABILITY(10);
+            return viability;
+          }
+          break;
+
+        case "ABILITY_ARMORTAIL": // like Dazzling
+          if (RADICAL_RED() && PriorityCalc(bankAtk, C.ACTION_USE_MOVE, move) > 0) {
+            DECREASE_VIABILITY(10);
+            return viability;
           }
           break;
 
@@ -369,7 +499,7 @@ export function AIScript_Negatives(bankAtk: number, bankDef: number, originalMov
           break;
 
         case "ABILITY_CONTRARY":
-          if (CheckTableForMovesEffect(move, gStatLoweringMoveEffects)) {
+          if (CheckTableForMovesEffect(move, statLoweringEffects())) {
             if (!TARGETING_PARTNER()) {
               DECREASE_VIABILITY(20);
               return viability;
@@ -387,7 +517,7 @@ export function AIScript_Negatives(bankAtk: number, bankDef: number, originalMov
 
         case "ABILITY_CLEARBODY":
         case "ABILITY_FULLMETALBODY":
-          if (CheckTableForMovesEffect(move, gStatLoweringMoveEffects)
+          if (CheckTableForMovesEffect(move, statLoweringEffects())
             || move === "MOVE_PARTINGSHOT") {
             DECREASE_VIABILITY(10);
             return viability;
@@ -416,7 +546,7 @@ export function AIScript_Negatives(bankAtk: number, bankDef: number, originalMov
           break;
 
         case "ABILITY_DEFIANT":
-          if (moveSplit === C.SPLIT_STATUS && CheckTableForMovesEffect(move, gStatLoweringMoveEffects)) {
+          if (moveSplit === C.SPLIT_STATUS && CheckTableForMovesEffect(move, statLoweringEffects())) {
             if (!TARGETING_PARTNER()
               && AI_STAT_CAN_RISE(bankDef, STAT_ATK)
               && RealPhysicalMoveInMoveset(bankDef)) {
@@ -427,7 +557,7 @@ export function AIScript_Negatives(bankAtk: number, bankDef: number, originalMov
           break;
 
         case "ABILITY_COMPETITIVE":
-          if (moveSplit === C.SPLIT_STATUS && CheckTableForMovesEffect(move, gStatLoweringMoveEffects)) {
+          if (moveSplit === C.SPLIT_STATUS && CheckTableForMovesEffect(move, statLoweringEffects())) {
             if (!TARGETING_PARTNER()
               && AI_STAT_CAN_RISE(bankDef, STAT_SPATK)
               && SpecialMoveInMoveset(bankDef)) {
@@ -526,6 +656,13 @@ export function AIScript_Negatives(bankAtk: number, bankDef: number, originalMov
               return viability;
             }
             break;
+
+          case "ABILITY_ARMORTAIL": // Radical Red, like Dazzling (per rr-calc)
+            if (RADICAL_RED() && PriorityCalc(bankAtk, C.ACTION_USE_MOVE, move) > 0) {
+              DECREASE_VIABILITY(10);
+              return viability;
+            }
+            break;
         }
 
         // A single-target move the attacker's own partner would pull in.
@@ -575,7 +712,9 @@ export function AIScript_Negatives(bankAtk: number, bankDef: number, originalMov
         break;
 
       case C.MISTY_TERRAIN:
-        if (CheckTableForMovesEffect(move, gSetStatusMoveEffects) || CheckTableForMovesEffect(move, gConfusionMoveEffects)) {
+        // Radical Red's confusion list here is the damaging confusion moves, not Confuse Ray (per rr-calc).
+        if (CheckTableForMovesEffect(move, gSetStatusMoveEffects)
+          || CheckTableForMovesEffect(move, RADICAL_RED() ? RR_CONFUSION_MOVE_EFFECTS : gConfusionMoveEffects)) {
           if (CheckGrounding(bankDef) === C.GROUNDED) {
             DECREASE_VIABILITY(10);
             return viability;
@@ -735,7 +874,7 @@ export function AIScript_Negatives(bankAtk: number, bankDef: number, originalMov
   };
 
   const AI_LOWER_EVASION = () => {
-    if (!CanStatBeLowered(STAT_EVASION, bankDef, bankAtk, data.defAbility))
+    if (!CanStatBeLoweredNeg(STAT_EVASION, bankDef, bankAtk, data.defAbility))
       DECREASE_VIABILITY(10);
     else
       AI_SUBSTITUTE_CHECK();
@@ -773,7 +912,8 @@ export function AIScript_Negatives(bankAtk: number, bankDef: number, originalMov
   };
 
   const DEFAULT_RECOVERY = () => {
-    if (G.ai.aiFlags & C.AI_SCRIPT_CHECK_GOOD_MOVE) {
+    // Radical Red has no "heal at full HP to stall a foe taking chip damage" rule (per rr-calc).
+    if (!RADICAL_RED() && G.ai.aiFlags & C.AI_SCRIPT_CHECK_GOOD_MOVE) {
       // Stalling out a foe that takes passive damage is fine even at full HP.
       if (IS_SINGLE_BATTLE() && IsTakingSecondaryDamage(bankDef, true)) {
         if (GetHealthPercentage(bankAtk) === 100)
@@ -842,11 +982,13 @@ export function AIScript_Negatives(bankAtk: number, bankDef: number, originalMov
       return;
     }
 
-    if (WillFaintFromSecondaryDamage(bankAtk))
+    if (RADICAL_RED()) // Radical Red: always -4 for the charge turn (-10 if it faints first), at any AI level (per rr-calc)
+      DECREASE_VIABILITY(WillFaintFromSecondaryDamage(bankAtk) ? 10 : 4);
+    else if (WillFaintFromSecondaryDamage(bankAtk))
       DECREASE_VIABILITY(10); // faints while charging
 
-    if (GOOD_AI()) {
-      if (!(data.defStatus1 & (C.STATUS1_PARALYSIS | C.STATUS1_FREEZE)) // the foe will surely get to act
+    if (GOOD_AI() || RADICAL_RED()) {
+      if (!(data.defStatus1 & (C.STATUS1_PARALYSIS | FREEZE_IMMOBILISES())) // the foe will surely get to act
         && (data.defStatus2 & C.STATUS2_CONFUSION) < 3
         && !(data.defStatus2 & C.STATUS2_INFATUATION)
         && !TARGET_ASLEEP()) {
@@ -871,6 +1013,18 @@ export function AIScript_Negatives(bankAtk: number, bankDef: number, originalMov
   };
 
   // ----- The effect switch -----
+
+  // Radical Red: Synchronoise has its own effect; it only hits a target sharing a type with the user (or holding a
+  // Ring Target), else -10 (per rr-calc).
+  if (RADICAL_RED() && move === "MOVE_SYNCHRONOISE") {
+    const t = G.battleMons[bankAtk];
+    if (data.defItemEffect === "HOLD_EFFECT_RING_TARGET"
+      || [t.type1, t.type2, t.type3].some((type) => !IS_BLANK_TYPE(type) && IsOfType(bankDef, type)))
+      AI_STANDARD_DAMAGE();
+    else
+      DECREASE_VIABILITY(10);
+    return viability;
+  }
 
   switch (moveEffect) {
     case "EFFECT_HIT":
@@ -909,6 +1063,10 @@ export function AIScript_Negatives(bankAtk: number, bankDef: number, originalMov
     case "EFFECT_EXPLOSION":
       if (NO_MOLD_BREAKERS(data.atkAbility, move) && ABILITY_ON_FIELD("ABILITY_DAMP")) {
         DECREASE_VIABILITY(10);
+      } else if (RADICAL_RED()
+        && (HasProtectionMoveInMoveset(bankDef, C.CHECK_REGULAR_PROTECTION)
+          || MoveEffectInMoveset("EFFECT_SEMI_INVULNERABLE", bankDef))) {
+        DECREASE_VIABILITY(10); // Radical Red: not into a foe that can Protect or hide (per rr-calc)
       } else if (data.defStatus3 & C.STATUS3_SEMI_INVULNERABLE && MoveWouldHitFirst(move, bankAtk, bankDef)) {
         DECREASE_VIABILITY(10); // the target would still be out of reach
       } else if (ViableMonCountFromBank(bankDef) === 1
@@ -928,7 +1086,8 @@ export function AIScript_Negatives(bankAtk: number, bankDef: number, originalMov
           DECREASE_VIABILITY(4);
       }
 
-      AI_STANDARD_DAMAGE();
+      if (!RADICAL_RED()) // Radical Red: no type check after (per rr-calc)
+        AI_STANDARD_DAMAGE();
       break;
 
     case "EFFECT_DREAM_EATER":
@@ -1052,6 +1211,25 @@ export function AIScript_Negatives(bankAtk: number, bankDef: number, originalMov
 
     case "EFFECT_SPECIAL_ATTACK_UP":
     case "EFFECT_SPECIAL_ATTACK_UP_2":
+      if (RADICAL_RED()) {
+        // Radical Red: Growth, Work Up, Rototiller and Gear Up have this effect and raise either attack; no
+        // Choice-lock check here (per rr-calc).
+        if (data.atkAbility === "ABILITY_CONTRARY")
+          DECREASE_VIABILITY(10);
+        else if (move === "MOVE_GROWTH" || move === "MOVE_WORKUP" || move === "MOVE_ROTOTILLER" || move === "MOVE_GEARUP") {
+          if ((move === "MOVE_ROTOTILLER" || move === "MOVE_GEARUP") && TARGETING_PARTNER())
+            break;
+          if (move === "MOVE_ROTOTILLER" && (!IsOfType(bankAtk, "Grass") || CheckGrounding(bankAtk) === 0))
+            DECREASE_VIABILITY(10);
+          else if (move === "MOVE_GEARUP" && !IsPlusMinusAbility(data.atkAbility))
+            break; // left alone
+          else if (!((AI_STAT_CAN_RISE(bankAtk, STAT_ATK) && RealPhysicalMoveInMoveset(bankAtk))
+            || (AI_STAT_CAN_RISE(bankAtk, STAT_SPATK) && SpecialMoveInMoveset(bankAtk))))
+            DECREASE_VIABILITY(10);
+        } else if (!AI_STAT_CAN_RISE(bankAtk, STAT_SPATK) || !SpecialMoveInMoveset(bankAtk))
+          DECREASE_VIABILITY(10);
+        break;
+      }
       if (data.atkAbility === "ABILITY_CONTRARY" || !AI_STAT_CAN_RISE(bankAtk, STAT_SPATK)
         || GOOD_AI_MOVE_LOCKED()
         || !SpecialMoveInMoveset(bankAtk))
@@ -1179,7 +1357,10 @@ export function AIScript_Negatives(bankAtk: number, bankDef: number, originalMov
       break;
 
     case "EFFECT_BULK_UP":
-      if (data.atkAbility === "ABILITY_CONTRARY" || GOOD_AI_MOVE_LOCKED())
+      // Radical Red: the lock check is the Choice item / Gorilla Tactics alone, not Encore (per rr-calc).
+      if (data.atkAbility === "ABILITY_CONTRARY"
+        || (RADICAL_RED() ? GOOD_AI() && IsChoiceItemEffectOrAbility(data.atkItemEffect, data.atkAbility)
+          : GOOD_AI_MOVE_LOCKED()))
         DECREASE_VIABILITY(10);
       else {
         switch (move) {
@@ -1289,7 +1470,28 @@ export function AIScript_Negatives(bankAtk: number, bankDef: number, originalMov
     // Stat drops on the target
     case "EFFECT_ATTACK_DOWN":
     case "EFFECT_ATTACK_DOWN_2":
-      if (!CanStatBeLowered(STAT_ATK, bankDef, bankAtk, data.defAbility) || !RealPhysicalMoveInMoveset(bankDef)) {
+      if (RADICAL_RED()) {
+        // Radical Red tests no abilities here: Attack above -6 and a physical attack; Noble Roar, Tearful Look and
+        // Play Nice also take a raised-from-the-bottom Sp. Atk with a special move; Venom Drench needs a poisoned
+        // foe and takes Speed or Sp. Atk too (per rr-calc).
+        let lowerAtk = STAT_STAGE(bankDef, STAT_ATK) > 0 && rrPhysicalAttackInMoveset(bankDef);
+        if (move === "MOVE_NOBLEROAR" || move === "MOVE_TEARFULLOOK" || move === "MOVE_PLAYNICE")
+          lowerAtk ||= STAT_STAGE(bankDef, STAT_SPATK) > 0 && SpecialMoveInMoveset(bankDef);
+        else if (move === "MOVE_VENOMDRENCH") {
+          if (!(data.defStatus1 & C.STATUS_PSN_ANY)) {
+            DECREASE_VIABILITY(10);
+            break;
+          }
+          lowerAtk ||= STAT_STAGE(bankDef, STAT_SPEED) > 0
+            || (STAT_STAGE(bankDef, STAT_SPATK) > 0 && SpecialMoveInMoveset(bankDef));
+        }
+        if (!lowerAtk)
+          DECREASE_VIABILITY(10);
+        else
+          AI_SUBSTITUTE_CHECK();
+        break;
+      }
+      if (!CanStatBeLoweredNeg(STAT_ATK, bankDef, bankAtk, data.defAbility) || !RealPhysicalMoveInMoveset(bankDef)) {
         DECREASE_VIABILITY(10);
         break;
       }
@@ -1298,16 +1500,16 @@ export function AIScript_Negatives(bankAtk: number, bankDef: number, originalMov
       break;
 
     case "EFFECT_TICKLE":
-      if (!CanStatBeLowered(STAT_ATK, bankDef, bankAtk, data.defAbility)
-        && (!CanStatBeLowered(STAT_DEF, bankDef, bankAtk, data.defAbility) || !RealPhysicalMoveInMoveset(bankDef)))
+      if (!CanStatBeLoweredNeg(STAT_ATK, bankDef, bankAtk, data.defAbility)
+        && (!CanStatBeLoweredNeg(STAT_DEF, bankDef, bankAtk, data.defAbility) || !RealPhysicalMoveInMoveset(bankDef)))
         DECREASE_VIABILITY(10);
       else
         AI_SUBSTITUTE_CHECK();
       break;
 
     case "EFFECT_PLAY_NICE":
-      if ((!CanStatBeLowered(STAT_SPATK, bankDef, bankAtk, data.defAbility) || !SpecialMoveInMoveset(bankDef))
-        && (!CanStatBeLowered(STAT_ATK, bankDef, bankAtk, data.defAbility) || !RealPhysicalMoveInMoveset(bankDef)))
+      if ((!CanStatBeLoweredNeg(STAT_SPATK, bankDef, bankAtk, data.defAbility) || !SpecialMoveInMoveset(bankDef))
+        && (!CanStatBeLoweredNeg(STAT_ATK, bankDef, bankAtk, data.defAbility) || !RealPhysicalMoveInMoveset(bankDef)))
         DECREASE_VIABILITY(10);
       else
         AI_SUBSTITUTE_CHECK();
@@ -1315,9 +1517,9 @@ export function AIScript_Negatives(bankAtk: number, bankDef: number, originalMov
 
     case "EFFECT_VENOM_DRENCH":
       if (!(data.defStatus1 & C.STATUS_PSN_ANY)
-        || (!CanStatBeLowered(STAT_SPEED, bankDef, bankAtk, data.defAbility)
-          && (!CanStatBeLowered(STAT_ATK, bankDef, bankAtk, data.defAbility) || !RealPhysicalMoveInMoveset(bankDef))
-          && (!CanStatBeLowered(STAT_SPATK, bankDef, bankAtk, data.defAbility) || !SpecialMoveInMoveset(bankDef))))
+        || (!CanStatBeLoweredNeg(STAT_SPEED, bankDef, bankAtk, data.defAbility)
+          && (!CanStatBeLoweredNeg(STAT_ATK, bankDef, bankAtk, data.defAbility) || !RealPhysicalMoveInMoveset(bankDef))
+          && (!CanStatBeLoweredNeg(STAT_SPATK, bankDef, bankAtk, data.defAbility) || !SpecialMoveInMoveset(bankDef))))
         DECREASE_VIABILITY(10);
       else
         AI_SUBSTITUTE_CHECK();
@@ -1325,7 +1527,7 @@ export function AIScript_Negatives(bankAtk: number, bankDef: number, originalMov
 
     case "EFFECT_DEFENSE_DOWN":
     case "EFFECT_DEFENSE_DOWN_2":
-      if (!CanStatBeLowered(STAT_DEF, bankDef, bankAtk, data.defAbility))
+      if (!CanStatBeLoweredNeg(STAT_DEF, bankDef, bankAtk, data.defAbility))
         DECREASE_VIABILITY(10);
       else
         AI_SUBSTITUTE_CHECK();
@@ -1333,7 +1535,7 @@ export function AIScript_Negatives(bankAtk: number, bankDef: number, originalMov
 
     case "EFFECT_SPEED_DOWN":
     case "EFFECT_SPEED_DOWN_2":
-      if (!CanStatBeLowered(STAT_SPEED, bankDef, bankAtk, data.defAbility))
+      if (!CanStatBeLoweredNeg(STAT_SPEED, bankDef, bankAtk, data.defAbility))
         DECREASE_VIABILITY(10);
       else
         AI_SUBSTITUTE_CHECK();
@@ -1344,7 +1546,7 @@ export function AIScript_Negatives(bankAtk: number, bankDef: number, originalMov
       if (move === "MOVE_CAPTIVATE"
         && (data.atkGender === C.MON_GENDERLESS || data.defGender === C.MON_GENDERLESS || data.atkGender === data.defGender))
         DECREASE_VIABILITY(10);
-      else if (!CanStatBeLowered(STAT_SPATK, bankDef, bankAtk, data.defAbility)
+      else if (!CanStatBeLoweredNeg(STAT_SPATK, bankDef, bankAtk, data.defAbility)
         || !SpecialMoveInMoveset(bankDef))
         DECREASE_VIABILITY(10);
       else
@@ -1353,7 +1555,7 @@ export function AIScript_Negatives(bankAtk: number, bankDef: number, originalMov
 
     case "EFFECT_SPECIAL_DEFENSE_DOWN":
     case "EFFECT_SPECIAL_DEFENSE_DOWN_2":
-      if (!CanStatBeLowered(STAT_SPDEF, bankDef, bankAtk, data.defAbility))
+      if (!CanStatBeLoweredNeg(STAT_SPDEF, bankDef, bankAtk, data.defAbility))
         DECREASE_VIABILITY(10);
       else
         AI_SUBSTITUTE_CHECK();
@@ -1361,7 +1563,7 @@ export function AIScript_Negatives(bankAtk: number, bankDef: number, originalMov
 
     case "EFFECT_ACCURACY_DOWN":
     case "EFFECT_ACCURACY_DOWN_2":
-      if (!CanStatBeLowered(STAT_ACC, bankDef, bankAtk, data.defAbility))
+      if (!CanStatBeLoweredNeg(STAT_ACC, bankDef, bankAtk, data.defAbility))
         DECREASE_VIABILITY(10);
       else
         AI_SUBSTITUTE_CHECK();
@@ -1379,7 +1581,7 @@ export function AIScript_Negatives(bankAtk: number, bankDef: number, originalMov
     case "EFFECT_BIDE":
       if (!DamagingMoveInMoveset(bankDef)
         || GetHealthPercentage(bankAtk) < 30
-        || data.defStatus1 & (C.STATUS1_SLEEP | C.STATUS1_FREEZE)) // nothing to take
+        || data.defStatus1 & (C.STATUS1_SLEEP | FREEZE_IMMOBILISES())) // nothing to take
         DECREASE_VIABILITY(10);
       else
         AI_STANDARD_DAMAGE();
@@ -1453,7 +1655,7 @@ export function AIScript_Negatives(bankAtk: number, bankDef: number, originalMov
       break;
 
     case "EFFECT_REST":
-      if (!CanRest(bankAtk))
+      if (!CanRestNeg(bankAtk))
         DECREASE_VIABILITY(10);
       AI_RECOVERY();
       break;
@@ -1461,7 +1663,7 @@ export function AIScript_Negatives(bankAtk: number, bankDef: number, originalMov
     case "EFFECT_POISON":
     case "EFFECT_TOXIC":
       if (move === "MOVE_TOXICTHREAD"
-        && CanStatBeLowered(STAT_SPEED, bankDef, bankAtk, data.defAbility)
+        && CanStatBeLoweredNeg(STAT_SPEED, bankDef, bankAtk, data.defAbility)
         && data.defAbility !== "ABILITY_CONTRARY")
         break;
 
@@ -1517,7 +1719,23 @@ export function AIScript_Negatives(bankAtk: number, bankDef: number, originalMov
 
       let recoilDmg = GetFinalAIMoveDamage(move, bankAtk, bankDef, 1, null); // u32
 
-      if (specialMoveFlags.gPercent25RecoilMoves)
+      if (RADICAL_RED()) {
+        // Radical Red's recoil lists; a move on none counts its whole damage (per rr-calc).
+        if (RR_RECOIL_QUARTER.has(move))
+          recoilDmg = MathMax(1, udivsi(recoilDmg, 4));
+        else if (RR_RECOIL_THIRD.has(move))
+          recoilDmg = MathMax(1, udivsi(recoilDmg, 3));
+        else if (RR_RECOIL_HALF.has(move))
+          recoilDmg = MathMax(1, udivsi(recoilDmg, 2));
+        else if (specialMoveFlags.gHalfMaxHealthRecoilMoves) { // Mind Blown, Steel Beam
+          if (MoveBlockedBySubstitute(move, bankAtk, bankDef)) {
+            DECREASE_VIABILITY(9);
+            AI_STANDARD_DAMAGE();
+            break;
+          }
+          recoilDmg = MathMax(1, udivsi(G.battleMons[bankAtk].maxHP, 2));
+        }
+      } else if (specialMoveFlags.gPercent25RecoilMoves)
         recoilDmg = MathMax(1, udivsi(recoilDmg, 4));
       else if (specialMoveFlags.gPercent33RecoilMoves)
         recoilDmg = MathMax(1, udivsi(recoilDmg, 3));
@@ -1657,6 +1875,17 @@ export function AIScript_Negatives(bankAtk: number, bankDef: number, originalMov
         || predictedMove === "MOVE_NONE"
         || MoveBlockedBySubstitute(predictedMove, bankDef, bankAtk))
         DECREASE_VIABILITY(10);
+
+      if (RADICAL_RED()) {
+        // Radical Red: Metal Burst going first -10; otherwise a further -10 half the time, every turn (instead of
+        // CFRU's -8 after a wrong guess) (per rr-calc).
+        if (move === "MOVE_METALBURST" && MoveWouldHitFirst(move, bankAtk, bankDef))
+          DECREASE_VIABILITY(10);
+        else if (G.rng.below(2, 1))
+          DECREASE_VIABILITY(10);
+        AI_STANDARD_DAMAGE();
+        break;
+      }
 
       if (move === "MOVE_METALBURST"
         && MoveWouldHitFirst(move, bankAtk, bankDef)) // no negative priority, so it can go first and fail
@@ -1879,6 +2108,39 @@ export function AIScript_Negatives(bankAtk: number, bankDef: number, originalMov
       break;
 
     case "EFFECT_SPIKES":
+      if (RADICAL_RED()) {
+        // Radical Red's own hazard rule (per rr-calc). Stone Axe and Ceaseless Edge are attacks.
+        if (move === "MOVE_STONEAXE" || move === "MOVE_CEASELESSEDGE") {
+          AI_STANDARD_DAMAGE();
+          break;
+        }
+        // Nothing counts against hazards with three or fewer of the foe's Pokémon left, or into Magic Bounce.
+        if (ViableMonCountFromBank(bankDef) <= 3 || data.defAbility === "ABILITY_MAGICBOUNCE")
+          break;
+        // A Rapid Spin the foe has used: -9 half the time. TODO(port): rr-calc only describes this one (it has no
+        // battle history), so its place in the order is a guess.
+        if (HasUsedMoveWithEffect(bankDef, "EFFECT_RAPID_SPIN") && G.rng.below(2, 1)) {
+          DECREASE_VIABILITY(9);
+          break;
+        }
+        // A foe that can clear or reflect them: -10 half the time.
+        if (((MoveInMoveset("MOVE_RAPIDSPIN", bankDef) && !IsOfType(bankAtk, "Ghost"))
+          || MoveInMoveset("MOVE_DEFOG", bankDef) || MoveInMoveset("MOVE_MAGICCOAT", bankDef))
+          && G.rng.below(2, 1))
+          DECREASE_VIABILITY(10);
+        const timers = G.sideTimers[SIDE(bankDef)];
+        if (move === "MOVE_STEALTHROCK" && timers.srAmount > 0)
+          DECREASE_VIABILITY(20);
+        else if ((move === "MOVE_STICKYWEB" && timers.stickyWeb) || (move === "MOVE_SPIKES" && timers.spikesAmount >= 3)
+          || (move === "MOVE_TOXICSPIKES" && timers.tspikesAmount >= 2))
+          DECREASE_VIABILITY(10);
+        else if (GOOD_AI()
+          && ((move === "MOVE_SPIKES" && timers.spikesAmount >= 1) || (move === "MOVE_TOXICSPIKES" && timers.tspikesAmount === 1))
+          && (MoveInMoveset("MOVE_RAPIDSPIN", bankDef) || MoveInMoveset("MOVE_DEFOG", bankDef)
+            || MoveInMoveset("MOVE_MORTALSPIN", bankDef) || MoveInMoveset("MOVE_TIDYUP", bankDef)))
+          DECREASE_VIABILITY(10);
+        break;
+      }
       if (G.ai.aiFlags >>> 0 > C.AI_SCRIPT_SEMI_SMART
         && !IsBankIncapacitated(bankDef)
         && (HasUsedMoveWithEffect(bankDef, "EFFECT_RAPID_SPIN"))) {
@@ -2038,8 +2300,8 @@ export function AIScript_Negatives(bankAtk: number, bankDef: number, originalMov
           }
         } else {
           // Quirk: penalises Parting Shot when both stats *can* be lowered (the check looks inverted).
-          if (CanStatBeLowered(STAT_ATK, bankDef, bankAtk, data.defAbility)
-            && CanStatBeLowered(STAT_SPATK, bankDef, bankAtk, data.defAbility)) {
+          if (CanStatBeLoweredNeg(STAT_ATK, bankDef, bankAtk, data.defAbility)
+            && CanStatBeLoweredNeg(STAT_SPATK, bankDef, bankAtk, data.defAbility)) {
             DECREASE_VIABILITY(10);
             break;
           }
@@ -2133,6 +2395,18 @@ export function AIScript_Negatives(bankAtk: number, bankDef: number, originalMov
         && MoveWouldHitFirst(move, bankAtk, bankDef)
         && gBattleMoves(predictedMove).effect === "EFFECT_SEMI_INVULNERABLE")
         DECREASE_VIABILITY(10); // the foe would vanish right after
+
+      if (RADICAL_RED()) {
+        // Radical Red: not treated as a charging move. Fly or Bounce at 1/16 HP or less while taking sand or hail
+        // damage: -10 (per rr-calc).
+        if ((move === "MOVE_FLY" || move === "MOVE_BOUNCE")
+          && IsTakingSecondaryDamage(bankAtk, false)
+          && G.battleWeather & (C.WEATHER_SANDSTORM_ANY | C.WEATHER_HAIL_ANY) && WEATHER_HAS_EFFECT()
+          && G.battleMons[bankAtk].hp <= udivsi(G.battleMons[bankAtk].maxHP, 16))
+          DECREASE_VIABILITY(10);
+        AI_STANDARD_DAMAGE();
+        break;
+      }
 
       TWO_TURN_ATTACK_CHECK();
       break;
@@ -2476,8 +2750,9 @@ export function AIScript_Negatives(bankAtk: number, bankDef: number, originalMov
       break;
 
     case "EFFECT_REFRESH":
-      // (Freeze isn't curable here: FROSTBITE is off.)
-      if (!(data.atkStatus1 & (C.STATUS1_PSN_ANY | C.STATUS1_BURN | C.STATUS1_PARALYSIS))) {
+      // (Freeze is curable here only with FROSTBITE, i.e. in Radical Red.)
+      if (!(data.atkStatus1 & (C.STATUS1_PSN_ANY | C.STATUS1_BURN | C.STATUS1_PARALYSIS
+        | (RADICAL_RED() ? C.STATUS1_FREEZE : 0)))) {
         DECREASE_VIABILITY(10);
         break;
       } else if (move === "MOVE_PSYCHOSHIFT") {
@@ -2489,7 +2764,13 @@ export function AIScript_Negatives(bankAtk: number, bankDef: number, originalMov
           AI_PARALYZE_CHECK();
         else if (ATTACKER_ASLEEP())
           AI_CHECK_SLEEP();
-        else
+        else if (RADICAL_RED() && data.atkStatus1 & C.STATUS1_FREEZE) { // FROSTBITE: pass the frostbite on
+          if (!CanBeFrozen(bankDef, bankAtk, true)
+            || MoveBlockedBySubstitute(move, bankAtk, bankDef)
+            || PARTNER_MOVE_EFFECT_IS_STATUS_SAME_TARGET()
+            || PARTNER_MOVE_EFFECT_IS_MISTY_TERRAIN())
+            DECREASE_VIABILITY(10);
+        } else
           DECREASE_VIABILITY(10);
       }
       break;
@@ -2660,7 +2941,7 @@ export function AIScript_Negatives(bankAtk: number, bankDef: number, originalMov
         if (partnerMove !== "MOVE_NONE"
           && gBattleMoves(partnerMove).effect === "EFFECT_PLEDGE"
           && move !== partnerMove) { // a combination
-          if (G.battleMons[bankAtkPartner].status1 & (C.STATUS1_SLEEP | C.STATUS1_FREEZE)
+          if (G.battleMons[bankAtkPartner].status1 & (C.STATUS1_SLEEP | FREEZE_IMMOBILISES())
             && G.battleMons[bankAtkPartner].status1 !== 1) // not waking up this turn
             DECREASE_VIABILITY(10); // the partner would make the combination fail
         }
@@ -2978,7 +3259,8 @@ export function AIScript_Negatives(bankAtk: number, bankDef: number, originalMov
       break;
 
     case "EFFECT_SUCKER_PUNCH":
-      if (!PhysicalMoveInMoveset(bankDef) && !SpecialMoveInMoveset(bankDef))
+      if (!RADICAL_RED() // Radical Red: just -9 whenever it would fail (per rr-calc)
+        && !PhysicalMoveInMoveset(bankDef) && !SpecialMoveInMoveset(bankDef))
         DECREASE_VIABILITY(10); // can never work
       else if (!IsSuckerPunchOkayToUseThisRound(move, bankAtk, bankDef))
         DECREASE_VIABILITY(9);

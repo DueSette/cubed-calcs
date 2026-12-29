@@ -111,6 +111,8 @@ export interface Trainer {
   notes?: string;
   /** Where the trainer is, when the source says. */
   location?: string;
+  /** The game's level cap for the fight, when it has one (Radical Red). */
+  levelCap?: number;
 }
 
 /** An area (a route, a dungeon, a gym...) and its trainers in the order you walk into them. Each spot lists the

@@ -11,6 +11,7 @@
 //
 // Not modelled: Unbound's Shadow Shield battles, which spare a Pokémon at full HP.
 
+import { cfruGame } from "../../cfru/data.ts";
 import type { Battler, Field, Side } from "../../../engine/battle.ts";
 import type { HazardDamage } from "../../../engine/hazards.ts";
 import { div, Scene, typeMul, typesOf } from "./common.ts";
@@ -49,7 +50,8 @@ export function entryHazardDamage(b: Battler, side: Side, field: Field): HazardD
     out.damage += Math.max(1, div(maxHP, (5 - layers) * 2));
     out.parts.push(layers === 1 ? "1 layer of Spikes" : `${layers} layers of Spikes`);
   }
-  if (side.stealthRock) {
+  // RR: Mountaineer is immune to Stealth Rock (rr-calc's ability text: "Immune to Rock attacks and Stealth Rocks").
+  if (side.stealthRock && !(cfruGame === "radicalred" && scene.ability(b) === "ABILITY_MOUNTAINEER")) {
     // Quirk: an unlisted result (e.g. an immunity) leaves the divisor at 1, i.e. its whole max HP.
     out.damage += Math.max(1, div(maxHP, DIVISORS[probe(b, field, "Rock", scene, false)] ?? 1));
     out.parts.push("Stealth Rock");

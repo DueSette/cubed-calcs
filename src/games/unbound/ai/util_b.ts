@@ -9,7 +9,7 @@ import {
   IS_SINGLE_BATTLE, ITEM, IsDoubleBattle, MAX_MON_MOVES, MOVE_FFFF, MOVE_PREDICTION_SWITCH, PARTNER, PARTY_SIZE,
   SAVED_CONSUMED_ITEMS, SIDE, SPECIES, STAT_ACC, STAT_ATK, STAT_DEF, STAT_EVASION, STAT_SPATK, STAT_SPDEF, STAT_SPEED,
   STAT_STAGE, STAT_STAGE_MAX, STAT_STAGE_MIN, STAT_CAN_FALL, emptyAIScript, gBitTable, idiv, mulU32, toS16, toU16,
-  toU32, toU8, type AIScript, type Pokemon,
+  toU32, toU8, type AIScript, type Pokemon, RADICAL_RED,
 } from "./state.ts";
 import { gBattleMoves, gSpecialMoveFlags } from "./data.ts";
 import {
@@ -67,6 +67,8 @@ const partnerHasHealer = (bankDef: number) =>
   IS_DOUBLE_BATTLE() && BATTLER_ALIVE(PARTNER(bankDef)) && ABILITY(PARTNER(bankDef)) === "ABILITY_HEALER";
 
 const isFrontier = () => (G.battleTypeFlags & C.BATTLE_TYPE_FRONTIER) !== 0;
+/** Radical Red counts the cure berries against paralysis, burn and poison in every battle (per rr-calc). */
+const berriesCount = () => isFrontier() || RADICAL_RED();
 
 // ---------- Status ideas ----------
 
@@ -92,12 +94,13 @@ export function BadIdeaToPoison(bankDef: number, bankAtk: number): boolean {
   const atkAbility = ABILITY(bankAtk);
 
   return !CanBePoisoned(bankDef, bankAtk, true)
-    || (isFrontier() && defItemEffect === "HOLD_EFFECT_CURE_PSN")
-    || (isFrontier() && defItemEffect === "HOLD_EFFECT_CURE_STATUS")
+    || (berriesCount() && defItemEffect === "HOLD_EFFECT_CURE_PSN")
+    || (berriesCount() && defItemEffect === "HOLD_EFFECT_CURE_STATUS")
     || defAbility === "ABILITY_SHEDSKIN"
     || defAbility === "ABILITY_POISONHEAL"
-    || (defAbility === "ABILITY_MAGICGUARD" && !DoubleDamageWithStatusMoveInMovesetThatAffects(bankAtk, bankDef)
-      && !MoveInMoveset("MOVE_VENOSHOCK", bankAtk))
+    // Radical Red: Magic Guard always counts against poison (per rr-calc).
+    || (defAbility === "ABILITY_MAGICGUARD" && (RADICAL_RED() || (!DoubleDamageWithStatusMoveInMovesetThatAffects(bankAtk, bankDef)
+      && !MoveInMoveset("MOVE_VENOSHOCK", bankAtk))))
     || defAbility === "ABILITY_QUICKFEET"
     || (defAbility === "ABILITY_SYNCHRONIZE" && CanBePoisoned(bankAtk, bankDef, true) && !GoodIdeaToPoisonSelf(bankAtk))
     || (defAbility === "ABILITY_MARVELSCALE" && PhysicalMoveInMoveset(bankAtk))
@@ -131,8 +134,8 @@ export function BadIdeaToParalyze(bankDef: number, bankAtk: number): boolean {
   const defAbility = ABILITY(bankDef);
 
   return !CanBeParalyzed(bankDef, bankAtk, true)
-    || (isFrontier() && defItemEffect === "HOLD_EFFECT_CURE_PAR")
-    || (isFrontier() && defItemEffect === "HOLD_EFFECT_CURE_STATUS")
+    || (berriesCount() && defItemEffect === "HOLD_EFFECT_CURE_PAR")
+    || (berriesCount() && defItemEffect === "HOLD_EFFECT_CURE_STATUS")
     || defAbility === "ABILITY_SHEDSKIN"
     || defAbility === "ABILITY_QUICKFEET"
     || (defAbility === "ABILITY_SYNCHRONIZE" && CanBeParalyzed(bankAtk, bankDef, true) && !GoodIdeaToParalyzeSelf(bankAtk))
@@ -143,7 +146,7 @@ export function BadIdeaToParalyze(bankDef: number, bankAtk: number): boolean {
     || partnerHasHealer(bankDef)
     || MoveInMoveset("MOVE_FACADE", bankDef)
     || MoveInMoveset("MOVE_PSYCHOSHIFT", bankDef)
-    || MoveInMoveset("MOVE_REST", bankDef);
+    || (!RADICAL_RED() && MoveInMoveset("MOVE_REST", bankDef)); // no Rest rule in Radical Red (per rr-calc)
 }
 
 export function GoodIdeaToParalyzeSelf(bankAtk: number): boolean {
@@ -162,10 +165,11 @@ export function BadIdeaToBurn(bankDef: number, bankAtk: number): boolean {
   const defAbility = ABILITY(bankDef);
 
   return !CanBeBurned(bankDef, bankAtk, true)
-    || (isFrontier() && defItemEffect === "HOLD_EFFECT_CURE_BRN")
-    || (isFrontier() && defItemEffect === "HOLD_EFFECT_CURE_STATUS")
+    || (berriesCount() && defItemEffect === "HOLD_EFFECT_CURE_BRN")
+    || (berriesCount() && defItemEffect === "HOLD_EFFECT_CURE_STATUS")
     || defAbility === "ABILITY_SHEDSKIN"
-    || (defAbility === "ABILITY_MAGICGUARD" && !DoubleDamageWithStatusMoveInMovesetThatAffects(bankAtk, bankDef))
+    // Radical Red: Magic Guard always counts against burn (per rr-calc).
+    || (defAbility === "ABILITY_MAGICGUARD" && (RADICAL_RED() || !DoubleDamageWithStatusMoveInMovesetThatAffects(bankAtk, bankDef)))
     || defAbility === "ABILITY_QUICKFEET"
     || (defAbility === "ABILITY_SYNCHRONIZE" && CanBeBurned(bankAtk, bankDef, true) && !GoodIdeaToBurnSelf(bankAtk))
     || (defAbility === "ABILITY_MARVELSCALE" && PhysicalMoveInMoveset(bankAtk))
@@ -488,8 +492,16 @@ export function GoodIdeaToRaiseEvasionAgainst(bankAtk: number, bankDef: number, 
 
 // ---------- Stat lowering ideas ----------
 
+/** Radical Red's GoodIdeaToLower* ability test (per rr-calc): only Clear Body (and Full Metal Body), Hyper Cutter for
+ * Attack, Contrary for all; Defiant and Competitive for all but Speed and accuracy. */
+const rrDropNotBlocked = (defAbility: string, stat: number) =>
+  !IsClearBodyAbility(defAbility)
+  && !(stat === STAT_ATK && defAbility === "ABILITY_HYPERCUTTER")
+  && defAbility !== "ABILITY_CONTRARY"
+  && !(stat !== STAT_SPEED && stat !== STAT_ACC && (defAbility === "ABILITY_DEFIANT" || defAbility === "ABILITY_COMPETITIVE"));
+
 /** The foe's ability lets the drop through and doesn't punish it. */
-const dropNotBlocked = (defAbility: string, stat: number) =>
+const dropNotBlocked = (defAbility: string, stat: number) => RADICAL_RED() ? rrDropNotBlocked(defAbility, stat) :
   !IsClearBodyAbility(defAbility)
   && !AbilityPreventsLoweringStat(defAbility, stat)
   && !AbilityRaisesOneStatWhenSomeStatIsLowered(defAbility)
@@ -542,9 +554,9 @@ export function GoodIdeaToLowerSpeed(bankDef: number, bankAtk: number, move: str
   const defAbility = ABILITY(bankDef);
 
   return SpeedCalc(bankAtk) <= SpeedCalc(bankDef)
-    && defAbility !== "ABILITY_CONTRARY"
-    && !IsClearBodyAbility(defAbility)
-    && !AbilityPreventsLoweringStat(defAbility, STAT_SPEED)
+    && (RADICAL_RED() ? rrDropNotBlocked(defAbility, STAT_SPEED) : defAbility !== "ABILITY_CONTRARY"
+      && !IsClearBodyAbility(defAbility)
+      && !AbilityPreventsLoweringStat(defAbility, STAT_SPEED))
     && (!IS_DOUBLE_BATTLE() || WillBeFasterAfterSpeedDrop(bankAtk, bankDef, reduceBy));
 }
 
@@ -553,6 +565,7 @@ export function GoodIdeaToLowerAccuracy(bankDef: number, bankAtk: number, move: 
 
   const defAbility = ABILITY(bankDef);
 
+  if (RADICAL_RED()) return rrDropNotBlocked(defAbility, STAT_ACC);
   return defAbility !== "ABILITY_CONTRARY"
     && !IsClearBodyAbility(defAbility)
     && !AbilityPreventsLoweringStat(defAbility, STAT_ACC);
@@ -724,7 +737,9 @@ export function RealPhysicalMoveInMoveset(bank: number): boolean {
     && gBattleMoves(move).effect !== "EFFECT_COUNTER"
     && move !== "MOVE_FAKEOUT"
     && move !== "MOVE_FOULPLAY"
-    && move !== "MOVE_BODYPRESS");
+    && move !== "MOVE_BODYPRESS"
+    // Radical Red also leaves out Metal Burst and Comeuppance (per rr-calc).
+    && !(RADICAL_RED() && (move === "MOVE_METALBURST" || move === "MOVE_COMEUPPANCE")));
 }
 
 export function SpecialMoveInMoveset(bank: number): boolean {
@@ -809,6 +824,10 @@ export function HasProtectionMoveInMoveset(bank: number, checkType: number): boo
         case "MOVE_OBSTRUCT":
           if (checkType & C.CHECK_REGULAR_PROTECTION) return true;
           break;
+        case "MOVE_SILKTRAP": // Radical Red's Gen 9 protections (ids absent from Unbound's data)
+        case "MOVE_BURNINGBULWARK":
+          if (RADICAL_RED() && checkType & C.CHECK_REGULAR_PROTECTION) return true;
+          break;
         case "MOVE_QUICKGUARD":
           if (checkType & C.CHECK_QUICK_GUARD) return true;
           break;
@@ -830,7 +849,8 @@ export function HasProtectionMoveInMoveset(bank: number, checkType: number): boo
 export function HasContactProtectionMoveInMoveset(bank: number): boolean {
   return anyUsableMove(bank, 0xff, (move) =>
     move === "MOVE_SPIKYSHIELD" || move === "MOVE_KINGSSHIELD" || move === "MOVE_BANEFULBUNKER"
-    || move === "MOVE_OBSTRUCT");
+    || move === "MOVE_OBSTRUCT"
+    || (RADICAL_RED() && (move === "MOVE_SILKTRAP" || move === "MOVE_BURNINGBULWARK")));
 }
 
 export function MoveTypeInMoveset(bank: number, moveType: string): boolean {
@@ -1110,9 +1130,12 @@ export function HazardClearingMoveInMovesetThatAffects(bankAtk: number, bankDef:
     && (SPLIT(move) === C.SPLIT_STATUS || !IsDamagingMoveUnusable(move, bankAtk, bankDef)));
 }
 
+/** Radical Red's own list for DoubleDamageWithStatusMoveInMovesetThatAffects (per rr-calc). */
+const RR_DOUBLE_DAMAGE_ON_STATUS = new Set(["MOVE_BITTERMALICE", "MOVE_INFERNALPARADE", "MOVE_HEX", "MOVE_VENOSHOCK"]);
+
 export function DoubleDamageWithStatusMoveInMovesetThatAffects(bankAtk: number, bankDef: number): boolean {
   return anyUsableMove(bankAtk, 0xff, (move) =>
-    gSpecialMoveFlags(move).gDoubleDamageOnStatus
+    (RADICAL_RED() ? RR_DOUBLE_DAMAGE_ON_STATUS.has(move) : gSpecialMoveFlags(move).gDoubleDamageOnStatus)
     && !(AI_SpecialTypeCalc(move, bankAtk, bankDef) & C.MOVE_RESULT_NO_EFFECT)
     && !IsDamagingMoveUnusable(move, bankAtk, bankDef));
 }
@@ -1589,7 +1612,25 @@ export function CountUsefulDebuffsOfBankForBank(bankWithDefuffs: number, bankToG
   return CountUsefulStatChanges(bankWithDefuffs, bankToGetDebuffs, true);
 }
 
+/** Radical Red's older AnyUsefulStatIsRaised (per rr-calc): with Stored Power / Power Trip any boost; else Attack with a
+ * physical move, Defense when the foe has a physical move or Body Press, Sp. Atk with a special move, Sp. Def when the
+ * foe has a special move, Speed, accuracy and evasion. */
+function rrAnyUsefulStatIsRaised(bank: number): boolean {
+  const foe = FOE(bank);
+  const up = (stat: number) => STAT_STAGE(bank, stat) > 6;
+  if (MoveInMoveset("MOVE_STOREDPOWER", bank) || MoveInMoveset("MOVE_POWERTRIP", bank)) {
+    for (let stat = STAT_ATK; stat < BATTLE_STATS_NO; ++stat) if (up(stat)) return true;
+    return false;
+  }
+  return (up(STAT_ATK) && PhysicalMoveInMoveset(bank))
+    || (up(STAT_DEF) && (PhysicalMoveInMoveset(foe) || MoveInMoveset("MOVE_BODYPRESS", foe)))
+    || (up(STAT_SPATK) && SpecialMoveInMoveset(bank))
+    || (up(STAT_SPDEF) && SpecialMoveInMoveset(foe))
+    || up(STAT_SPEED) || up(STAT_ACC) || up(STAT_EVASION);
+}
+
 export function AnyUsefulStatIsRaised(bank: number): boolean {
+  if (RADICAL_RED()) return rrAnyUsefulStatIsRaised(bank);
   if (CountUsefulBoosts(bank) > 0) return true;
 
   // Flash Fire activated
@@ -1603,7 +1644,8 @@ export function AnyUsefulStatIsRaised(bank: number): boolean {
 export function AnyUsefulOffseniveStatIsRaised(bank: number): boolean {
   if (STAT_STAGE(bank, STAT_ATK) > 6 && RealPhysicalMoveInMoveset(bank)) return true;
 
-  if (STAT_STAGE(bank, STAT_DEF) > 6 && MoveInMoveset("MOVE_BODYPRESS", bank)) return true;
+  // Radical Red doesn't count Defense with Body Press (per rr-calc).
+  if (!RADICAL_RED() && STAT_STAGE(bank, STAT_DEF) > 6 && MoveInMoveset("MOVE_BODYPRESS", bank)) return true;
 
   if (STAT_STAGE(bank, STAT_SPATK) > 6 && SpecialMoveInMoveset(bank)) return true;
 
@@ -1684,6 +1726,7 @@ export function CalcShouldAIUseZMove(bankAtk: number, bankDef: number, move: str
       // Not into a Protect.
       if (defMovePrediction === "MOVE_PROTECT" || defMovePrediction === "MOVE_KINGSSHIELD"
         || defMovePrediction === "MOVE_SPIKYSHIELD" || defMovePrediction === "MOVE_OBSTRUCT"
+        || (RADICAL_RED() && defMovePrediction === "MOVE_SILKTRAP") // Radical Red adds Silk Trap (per rr-calc)
         || (IsDynamaxed(bankDef) && SPLIT(defMovePrediction) === C.SPLIT_STATUS))
         return false;
 

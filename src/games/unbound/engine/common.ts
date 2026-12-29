@@ -4,10 +4,10 @@
 // Data comes from src/data/unbound.ts. Keys are CFRU's constant names (ABILITY_HUGEPOWER, MOVE_LOWKICK...), hold
 // effects are written HOLD_EFFECT_X for CFRU's ITEM_EFFECT_X.
 
-import { items, moves, species as allSpecies, typeChartFor } from "../../../data/unbound.ts";
+import { cfruGame, items, moves, species as allSpecies, typeChartFor } from "../../cfru/data.ts";
 import type { Item, Move, Species } from "../../../data/types.ts";
 import type { Battler, Field, Status } from "../../../engine/battle.ts";
-import { ABILITY_TABLES, MOVE_TABLES, type MoveTable } from "./tables.ts";
+import { ABILITY_TABLES, MOVE_TABLES, RR_MOLD_BREAKER_IGNORED, RR_SHEER_FORCE_MOVES, type MoveTable } from "./tables.ts";
 
 export const NONE = "ABILITY_NONE";
 export const NO_ITEM_EFFECT = "HOLD_EFFECT_NONE";
@@ -37,8 +37,42 @@ export const moveOf = (id: string): Move | undefined => moves[id];
 /** gSpecialMoveFlags[move].table: from the move's own flags if the data carries the table name, else our copy. */
 export function inTable(moveId: string, table: MoveTable): boolean {
   const m = moves[moveId];
+  if (cfruGame === "radicalred") {
+    // Radical Red's data carries its ROM's move flags (FLAG_SOUND...): they replace CFRU's tables where they map.
+    const flag = RR_TABLE_FLAGS[table];
+    if (flag && m && dataHasRRFlags()) return m.flags.includes(flag);
+    // Its own Sheer Force table (rr-calc's) for a move the data doesn't have.
+    if (table === "gSheerForceBoostedMoves") return RR_SHEER_FORCE_MOVES.has(moveId);
+  }
   if (m?.flags?.includes(table)) return true;
   return MOVE_TABLES[table].has(moveId);
+}
+
+/** CFRU move table → the Radical Red data's move flag for it (src/data/radicalred.ts). */
+const RR_TABLE_FLAGS: Record<string, string> = {
+  gSoundMoves: "FLAG_SOUND", gPunchingMoves: "FLAG_IRON_FIST_BOOST", gSheerForceBoostedMoves: "FLAG_SHEER_FORCE_BOOST",
+  gDanceMoves: "FLAG_DANCE", gPowderMoves: "FLAG_POWDER", gBallBombMoves: "FLAG_BALLISTIC",
+  gBitingMoves: "FLAG_STRONG_JAW_BOOST", gPulseAuraMoves: "FLAG_MEGA_LAUNCHER_BOOST",
+  gHighCriticalChanceMoves: "FLAG_HIGH_CRIT", gAlwaysCriticalMoves: "FLAG_ALWAYS_CRIT",
+  gTwoToFiveStrikesMoves: "FLAG_TWO_TO_FIVE_STRIKES", gTwoStrikesMoves: "FLAG_TWO_STRIKES",
+  gMovesCanUnfreezeAttacker: "FLAG_THAW_USER", gSubstituteBypassMoves: "FLAG_HIT_IN_SUBSTITUTE",
+  gAlwaysHitWhenMinimizedMoves: "FLAG_DMG_MINIMIZE", gIgnoreStatChangesMoves: "FLAG_STAT_STAGES_IGNORED",
+  gMoldBreakerMoves: "FLAG_TARGET_ABILITY_IGNORED",
+};
+
+let rrFlagsSeen: boolean | undefined;
+/** Whether the installed move data carries Radical Red's ROM flags (src/data/radicalred.ts does; tests that run RR rules
+ * on Unbound's data don't). */
+export function dataHasRRFlags(): boolean {
+  rrFlagsSeen ??= Object.values(moves).some((m) => m.flags?.includes("FLAG_SLICING"));
+  return rrFlagsSeen;
+}
+
+/** A Radical Red move flag CFRU has no table for (FLAG_SLICING, FLAG_KICK, FLAG_BONE, FLAG_WIND): from the move's
+ * data when it has it, else from our list (rr-calc's). */
+export function rrMoveFlag(moveId: string, flag: string, fallback: ReadonlySet<string>): boolean {
+  const m = moves[moveId];
+  return m && dataHasRRFlags() ? m.flags.includes(flag) : fallback.has(moveId);
 }
 
 /** CheckSoundMove */
@@ -188,7 +222,8 @@ export class Scene {
     if (b.gastroAcid) return NONE;
     if (this.ng && !ABILITY_TABLES.gNeutralizingGasBannedAbilities.has(b.ability)) return NONE;
     if (!ignoreMoldBreaker && this.moldBreaking && b !== this.moldBreaker &&
-        ABILITY_TABLES.gMoldBreakerIgnoredAbilities.has(b.ability)) return NONE;
+        (ABILITY_TABLES.gMoldBreakerIgnoredAbilities.has(b.ability) ||
+         (cfruGame === "radicalred" && RR_MOLD_BREAKER_IGNORED.has(b.ability)))) return NONE;
     return b.ability;
   }
 

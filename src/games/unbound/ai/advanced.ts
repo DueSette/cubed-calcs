@@ -8,7 +8,7 @@
 import {
   C, G, ABILITY, BATTLER_ALIVE, BATTLER_SEMI_INVULNERABLE, FOE, IS_BEHIND_SUBSTITUTE, MAX_MON_MOVES, MOVE_FFFF,
   PARTNER, PARTY_SIZE, SIDE, STAT_STAGE, STAT_STAGE_MAX, B_SIDE_PLAYER, gBitTable, idiv, toS8, toU8, toU16,
-  toU32,
+  toU32, RADICAL_RED,
 } from "./state.ts";
 import { gBattleMoves, gItemEffectTable } from "./data.ts";
 import {
@@ -31,7 +31,7 @@ import {
   IsTrapped, IsUsefulToFlinchTarget, IsValidMovePrediction, MoveEffectInMoveset, MoveInMovesetAndUsable,
   MoveKnocksOutXHits, MoveWouldHitFirst, MultiHitMoveWithSplitInMovesetThatAffects, PhysicalMoveInMoveset,
   RealPhysicalMoveInMoveset, ShouldAIDynamax, SpecialMoveInMoveset, WillBeFasterAfterMoveSpeedBuff,
-  WillFaintFromSecondaryDamage, WillTakeSignificantDamageFromEntryHazards,
+  WillFaintFromSecondaryDamage, WillTakeSignificantDamageFromEntryHazards, PriorityMoveInMoveset,
 } from "./util.ts";
 import { GetMostSuitableMonToSwitchIntoFlags } from "./switching.ts";
 import { GetAI_ItemType } from "./master.ts";
@@ -345,6 +345,18 @@ export function PredictFightingStyle(moves: readonly string[], ability: string, 
 
       if (SPLIT(move) !== C.SPLIT_STATUS) ++attackMoveNum;
 
+      // Radical Red's boosting list (per rr-calc): no ATK_SPATK_UP, ATK_ACC_UP or DEF_SPD_UP, but ATTACK_UP_HIT
+      // (Power-Up Punch, Meteor Mash...) counts.
+      if (RADICAL_RED() && (moveEffect === "EFFECT_ATK_SPATK_UP" || moveEffect === "EFFECT_ATK_ACC_UP"
+        || moveEffect === "EFFECT_DEF_SPD_UP")) {
+        if (SPLIT(move) === C.SPLIT_STATUS) ++statusMoveNum;
+        continue;
+      }
+      if (RADICAL_RED() && moveEffect === "EFFECT_ATTACK_UP_HIT") {
+        boostingMove = true;
+        continue;
+      }
+
       switch (moveEffect) {
         case "EFFECT_ATTACK_UP":
         case "EFFECT_DEFENSE_UP":
@@ -394,7 +406,10 @@ export function PredictFightingStyle(moves: readonly string[], ability: string, 
     }
 
     if (fightClass === FIGHT_CLASS_NONE) {
-      if (reflectionNum >= 2 || auroraVeil) {
+      if (RADICAL_RED() && (reflectionNum >= 1 || auroraVeil)) {
+        // Radical Red: any screen makes a support screener (per rr-calc).
+        fightClass = FIGHT_CLASS_TEAM_SUPPORT_SCREENS;
+      } else if (reflectionNum >= 2 || auroraVeil) {
         fightClass = attackMoveNum >= 2 ? FIGHT_CLASS_SWEEPER_SETUP_SCREENS : FIGHT_CLASS_TEAM_SUPPORT_SCREENS;
       } else if (entryHazardNum >= 1) {
         fightClass = phazingMove ? FIGHT_CLASS_TEAM_SUPPORT_PHAZING : FIGHT_CLASS_ENTRY_HAZARDS;
@@ -815,6 +830,11 @@ export function ShouldProtect(bankAtk: number, bankDef: number, move: string): n
       if (!isAtkDynamaxed && GetDoubleKillingScore(partnerMove, partner, bankDef) >= C.BEST_DOUBLES_KO_SCORE - 1)
         return C.PROTECT_FROM_FOES; // the partner has it covered
     }
+    // Radical Red (per rr-calc): half the time once the two aren't both on their first turn out, if it didn't protect
+    // last turn.
+    if (RADICAL_RED() && !(G.disableStructs[bankAtk].isFirstTurn && G.disableStructs[bankDef].isFirstTurn)
+      && G.disableStructs[bankAtk].protectUses === 0 && G.rng.below(2, 1))
+      return C.PROTECT_FROM_FOES;
     // FLAG_HOOPA_SOS_BATTLE isn't defined in Unbound's build, so the Hoopa SOS rule is compiled out.
   }
 
@@ -1198,7 +1218,8 @@ export function IncreaseStatusViability(originalViability: number, fightClass: n
     case FIGHT_CLASS_SWEEPER_KILL:
       break;
     case FIGHT_CLASS_SWEEPER_SETUP_STATS:
-      if (!Can2HKO(bankDef, bankAtk)) viability = IncreaseViability(viability, 3);
+      // Radical Red adds the boost (per rr-calc).
+      if (!Can2HKO(bankDef, bankAtk)) viability = IncreaseViability(viability, RADICAL_RED() ? toU8(3 + boost) : 3);
       break;
     case FIGHT_CLASS_SWEEPER_SETUP_STATUS:
       viability = IncreaseViability(viability, toU8(4 + boost));
@@ -1262,6 +1283,8 @@ function ShouldTryToSetUpStat(bankAtk: number, bankDef: number, move: string, st
   if (WillFaintFromSecondaryDamage(bankAtk)) return false;
   else if (stat === 0xfe) return true;
 
+  if (RADICAL_RED() && IS_SINGLE_BATTLE(bankAtk)) return rrShouldTryToSetUpStat(bankAtk, bankDef, move, stat);
+
   if (IS_SINGLE_BATTLE(bankAtk)) {
     if (MoveWouldHitFirst(move, bankAtk, bankDef)) {
       if (CanKnockOutWithChipDamage(bankDef, bankAtk)) return false;
@@ -1314,6 +1337,47 @@ function ShouldTryToSetUpStat(bankAtk: number, bankDef: number, move: string, st
 
     return true;
   }
+}
+
+/**
+ * The rest of Radical Red's ShouldTryToSetUpStat in a single battle (per rr-calc): no stat limit from the caller,
+ * but at most +2 when going first and +3 when going second; never while badly poisoned at 75% HP or less (without
+ * Poison Heal, Magic Guard or Toxic Boost); on half the rolls not into a foe that can undo it (Haze, Psych Up,
+ * Topsy-Turvy, phazing with somewhere to send it, or a priority move with a 2HKO); no Defense / Sp. Def exception
+ * and no Focus Sash / Sturdy rule.
+ */
+function rrShouldTryToSetUpStat(bankAtk: number, bankDef: number, move: string, stat: number): boolean {
+  if (G.battleMons[bankAtk].status1 & C.STATUS1_TOXIC_POISON
+    && ABILITY(bankAtk) !== "ABILITY_POISONHEAL" && ABILITY(bankAtk) !== "ABILITY_MAGICGUARD"
+    && ABILITY(bankAtk) !== "ABILITY_TOXICBOOST"
+    && idiv(G.battleMons[bankAtk].hp * 100, G.battleMons[bankAtk].maxHP) <= 75)
+    return false;
+
+  const undoes = MoveEffectInMoveset("EFFECT_HAZE", bankDef) || MoveEffectInMoveset("EFFECT_PSYCH_UP", bankDef)
+    || MoveInMoveset("MOVE_TOPSYTURVY", bankDef)
+    || ((MoveInMoveset("MOVE_ROAR", bankDef) || MoveInMoveset("MOVE_WHIRLWIND", bankDef)
+      || (MoveInMoveset("MOVE_DRAGONTAIL", bankDef) && !IsOfType(bankAtk, "Fairy"))
+      || (MoveInMoveset("MOVE_CIRCLETHROW", bankDef) && !IsOfType(bankAtk, "Ghost")))
+      && ViableMonCountFromBank(bankAtk) > 1)
+    || (PriorityMoveInMoveset(bankDef) && Can2HKO(bankDef, bankAtk));
+  if (undoes && G.rng.below(2, 1)) return false;
+
+  if (MoveWouldHitFirst(move, bankAtk, bankDef)) {
+    if (CanKnockOutWithChipDamage(bankDef, bankAtk)) return false;
+    if (BATTLER_SEMI_INVULNERABLE(bankDef)) return true; // can't be hit anyway
+    return statStageAny(bankAtk, stat) <= 6 + 2;
+  }
+
+  if (IsMovePredictionSemiInvulnerable(bankDef, bankAtk)) return true; // the foe will hide first
+
+  const foePrediction = IsValidMovePrediction(bankDef, bankAtk);
+  if (stat === C.STAT_STAGE_SPEED && statStageAny(bankAtk, stat) <= 6 + 2
+    && !MoveKnocksOutXHits(foePrediction, bankDef, bankAtk, 1)
+    && WillBeFasterAfterMoveSpeedBuff(bankAtk, bankDef, move))
+    return true; // the boost will make the AI faster
+
+  if (Can2HKO(bankDef, bankAtk)) return false;
+  return statStageAny(bankAtk, stat) <= 6 + 3;
 }
 
 /** Should the AI keep boosting up to +6 instead of the usual limit? */
@@ -1381,6 +1445,18 @@ export function IncreaseStatViability(originalViability: number, fightClass: num
       break;
 
     case FIGHT_CLASS_TEAM_SUPPORT_BATON_PASS:
+      if (RADICAL_RED()) {
+        // Radical Red: a Baton Passer sets up to +4 (evasion +6) without ShouldTryToSetUpStat (per rr-calc).
+        if (stat === C.STAT_STAGE_EVASION) {
+          if (statStageAny(bankAtk, stat) < STAT_STAGE_MAX) viability = IncreaseViability(viability, 6);
+        } else if (stat === C.STAT_STAGE_DEF || stat === C.STAT_STAGE_SPDEF) {
+          if (statStageAny(bankAtk, stat) < 6 + 4) viability = IncreaseViability(viability, 4);
+        } else if (stat === C.STAT_STAGE_ATK || stat === C.STAT_STAGE_SPATK || stat === C.STAT_STAGE_SPEED
+          || stat === C.STAT_STAGE_ACC) {
+          if (statStageAny(bankAtk, stat) < 6 + 4) viability = IncreaseViability(viability, 5);
+        }
+        break;
+      }
       switch (stat) {
         case C.STAT_STAGE_ATK:
         case C.STAT_STAGE_SPATK:

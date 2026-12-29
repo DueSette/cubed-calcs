@@ -9,6 +9,7 @@ import {
   CHOICED_MOVE, ABILITY_ON_FIELD, gBitTable, GetBattlerPosition, GetBattlerAtPosition, MAX_MON_MOVES, PARTY_SIZE,
   B_SIDE_PLAYER, B_SIDE_OPPONENT, BIT_SIDE, BIT_FLANK, STAT_ATK, STAT_SPATK, STAT_SPDEF, STAT_STAGE_MAX,
   MOVE_FFFF, udivsi,
+  RADICAL_RED,
 } from "./state.ts";
 import type { Pokemon } from "./state.ts";
 import {
@@ -984,6 +985,7 @@ export function BypassesScreens(ability: string): boolean {
 }
 
 export function BypassesFog(ability: string, itemEffect: string): boolean {
+  if (RADICAL_RED()) return false; // the rule is UNBOUND-only
   return BypassesScreens(ability) || ability === "ABILITY_KEENEYE" || ItemEffectIgnoresSunAndRain(itemEffect);
 }
 
@@ -1185,9 +1187,9 @@ export function ImposterWorks(bankAtk: number, checkingMonAtk: boolean): boolean
     && !(G.battleMons[targetBank].status2 & (C.STATUS2_TRANSFORMED | C.STATUS2_SUBSTITUTE))
     && !(G.statuses3[targetBank] & (C.STATUS3_SEMI_INVULNERABLE | C.STATUS3_ILLUSION))
     && (checkingMonAtk || !IS_TRANSFORMED(bankAtk))
-    && SPECIES(targetBank) !== "SPECIES_SHADOW_WARRIOR"
-    // The species between Celebi and Treecko are Unbound's Fakemon bosses.
-    && (targetSpeciesId < speciesId("SPECIES_CELEBI") || targetSpeciesId > speciesId("SPECIES_TREECKO"))
+    // UNBOUND only: the Shadow Warrior, and the species between Celebi and Treecko (Unbound's Fakemon bosses).
+    && (RADICAL_RED() || SPECIES(targetBank) !== "SPECIES_SHADOW_WARRIOR")
+    && (RADICAL_RED() || targetSpeciesId < speciesId("SPECIES_CELEBI") || targetSpeciesId > speciesId("SPECIES_TREECKO"))
     && !HasRaidShields(targetBank)
     && !ABILITY_ON_FIELD("ABILITY_NEUTRALIZINGGAS");
 }
@@ -1221,6 +1223,9 @@ function CanBeGeneralStatused(bankDef: number, defAbility: string, atkAbility: s
     switch (defAbility) {
       case "ABILITY_COMATOSE":
         return false;
+      case "ABILITY_PURIFYINGSALT": // Radical Red (per rr-calc): no status conditions
+        if (RADICAL_RED()) return false;
+        break;
       case "ABILITY_LEAFGUARD":
         if (G.battleWeather & C.WEATHER_SUN_ANY && WEATHER_HAS_EFFECT() && AffectedBySun(bankDef)) return false;
         break;
@@ -1280,6 +1285,9 @@ export function CanBeYawned(bankDef: number, bankAtk: number): boolean {
       case "ABILITY_SWEETVEIL":
       case "ABILITY_COMATOSE":
         return false;
+      case "ABILITY_PURIFYINGSALT": // Radical Red (per rr-calc): no status conditions
+        if (RADICAL_RED()) return false;
+        break;
       case "ABILITY_LEAFGUARD":
         if (G.battleWeather & C.WEATHER_SUN_ANY && WEATHER_HAS_EFFECT() && AffectedBySun(bankDef)) return false;
         break;
@@ -1378,9 +1386,11 @@ export function CanBeBurned(bankDef: number, bankAtk: number, checkFlowerVeil: b
   const defAbility = ABILITY(bankDef);
   if (!CanBeGeneralStatused(bankDef, defAbility, atkAbility, checkFlowerVeil)) return false;
   if (IsOfType(bankDef, "Fire")) return false;
-  if (SPECIES(bankDef) === "SPECIES_SHADOW_WARRIOR") return false;
+  if (!RADICAL_RED() && SPECIES(bankDef) === "SPECIES_SHADOW_WARRIOR") return false; // UNBOUND only
   if (!IsTargetAbilityIgnoredNoMove(defAbility, atkAbility)) {
     if (defAbility === "ABILITY_WATERVEIL" || defAbility === "ABILITY_WATERBUBBLE") return false;
+    // Radical Red's Thermal Exchange can't be burned (per rr-calc).
+    if (RADICAL_RED() && defAbility === "ABILITY_THERMALEXCHANGE") return false;
   }
   return true;
 }
@@ -1390,7 +1400,7 @@ export function CanBeFrozen(bankDef: number, bankAtk: number, checkFlowerVeil: b
   const defAbility = ABILITY(bankDef);
   if (!CanBeGeneralStatused(bankDef, defAbility, atkAbility, checkFlowerVeil)) return false;
   if (IsOfType(bankDef, "Ice")) return false;
-  if (SPECIES(bankDef) === "SPECIES_SHADOW_WARRIOR") return false;
+  if (!RADICAL_RED() && SPECIES(bankDef) === "SPECIES_SHADOW_WARRIOR") return false; // UNBOUND only
   if (!IsTargetAbilityIgnoredNoMove(defAbility, atkAbility) && defAbility === "ABILITY_MAGMAARMOR") return false;
   if (G.battleWeather & C.WEATHER_SUN_ANY && WEATHER_HAS_EFFECT() && AffectedBySun(bankDef)) return false;
   return true;

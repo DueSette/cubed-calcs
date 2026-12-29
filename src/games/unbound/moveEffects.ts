@@ -5,8 +5,10 @@
 // the scripts' per-move branches (assembly/battle_scripts/general_attack_battle_scripts.s), and how
 // atk15_seteffectwithchance / SetMoveEffect (src/set_effect.c) roll and block them. Our own code, not the source's.
 // Effects specific to one odd move (Secret Power, Fling, Throat Chop, trapping, curing the target) are left out.
+// Radical Red (cfruGame "radicalred"): its own Sheer Force table (see inTable) and frostbite in place of freeze (built
+// with FROSTBITE); the rest is CFRU's.
 
-import { moves } from "../../data/unbound.ts";
+import { cfruGame, moves } from "../cfru/data.ts";
 import type { Battler } from "../../engine/battle.ts";
 import type { FxKind, MoveFx } from "../../moveEffects.ts";
 import { inTable, NONE } from "./engine/common.ts";
@@ -237,7 +239,9 @@ export function moveEffects(move: string, attacker: Battler, defender: Battler |
         ? (sg ? ` (${sg})` : "")
         : ` (${sg || `listed ${listed}%`}; the game's roll adds 1 point)`;
     }
-    const title = chance === null ? `Always: ${b.what}${note}` : `${chance}% chance to ${b.what}${note}`;
+    // RR is built with FROSTBITE: the freeze effects give frostbite.
+    const what = cfruGame === "radicalred" ? b.what.replace("freeze the target", "inflict frostbite on the target") : b.what;
+    const title = chance === null ? `Always: ${what}${note}` : `${chance}% chance to ${what}${note}`;
     out.push({ kind: b.kind, label: b.label, chance, self: !!b.self, title });
   }
   return out;

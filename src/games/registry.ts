@@ -10,6 +10,7 @@ export interface GameEntry {
 export const GAMES: GameEntry[] = [
   { id: "inclement", name: "Inclement Emerald", load: () => import("./inclement.ts") },
   { id: "unbound", name: "Pokémon Unbound", load: () => import("./unbound.ts") },
+  { id: "radicalred", name: "Pokémon Radical Red", load: () => import("./radicalred.ts") },
 ];
 
 export const DEFAULT_GAME = "inclement";

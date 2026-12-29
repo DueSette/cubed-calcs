@@ -1,6 +1,7 @@
 // Tests for the Unbound (CFRU) damage port. Expected numbers are worked out by hand from CFRU's formula (the comments
 // show the steps), so they check the port, not the game itself.
 
+import "../install.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { battleSpeed, calcStats, calculateDamage, endOfTurn, entryHazardDamage } from "./index.ts";

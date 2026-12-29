@@ -33,7 +33,7 @@ import {
   ABILITY, B_SIDE_OPPONENT, B_SIDE_PLAYER, BATTLER_ALIVE, BATTLER_MAX_HP, BATTLER_SEMI_INVULNERABLE, BIT_FLANK,
   BIT_SIDE, C, FOE, G, GetBattlerAtPosition, GetBattlerPosition, gBitTable, IS_DOUBLE_BATTLE, IS_SINGLE_BATTLE,
   IS_TRANSFORMED, ITEM, MAX_BATTLERS_COUNT, MAX_MON_MOVES, MON_CAN_BATTLE, MOVE_FFFF, NUM_BATTLE_SIDES, PARTNER,
-  PARTY_SIZE, SIDE, SPECIES, setState, toS8, toU16, toU32, toU8, udivsi, emptyAIScript, emptyAIThinking,
+  PARTY_SIZE, RADICAL_RED, SIDE, SPECIES, setState, toS8, toU16, toU32, toU8, udivsi, emptyAIScript, emptyAIThinking,
   emptyBattleHistory, type AIScript, type BattlePokemon, type BattleState,
 } from "./state.ts";
 import {
@@ -207,7 +207,12 @@ export function GetAIFlags(): number {
       flags = gTrainers(G.trainerBattleOpponent_A).aiFlags | gTrainers(G.trainerBattleOpponent_B).aiFlags;
     else flags = gTrainers(G.trainerBattleOpponent_A).aiFlags;
 
-    if (difficulty === C.OPTIONS_EASY_DIFFICULTY && t & C.BATTLE_TYPE_TRAINER) {
+    if (RADICAL_RED()) {
+      // Radical Red: every trainer battle gets the smart flags; the flags stored with each trainer are never read
+      // (per rr-calc, from the decompiled GetAIFlags). No VAR_GAME_DIFFICULTY adjustments (not defined in RR).
+      if (t & C.BATTLE_TYPE_TRAINER)
+        flags = C.AI_SCRIPT_CHECK_BAD_MOVE | C.AI_SCRIPT_SEMI_SMART | C.AI_SCRIPT_CHECK_GOOD_MOVE;
+    } else if (difficulty === C.OPTIONS_EASY_DIFFICULTY && t & C.BATTLE_TYPE_TRAINER) {
       if (flags & C.AI_SCRIPT_CHECK_GOOD_MOVE) {
         // Smart trainers drop to semi-smart; everyone else is barely smart.
         flags &= ~C.AI_SCRIPT_CHECK_GOOD_MOVE;
@@ -243,7 +248,8 @@ export function WildMonIsSmart(bank: number): number {
   )
     return C.AI_SCRIPT_CHECK_BAD_MOVE | C.AI_SCRIPT_SEMI_SMART;
 
-  if (VarGet(C.VAR_GAME_DIFFICULTY) >= C.OPTIONS_HARD_DIFFICULTY && gSpecialSpeciesFlags(species).smartWild)
+  // (Compiled out in Radical Red, which doesn't define VAR_GAME_DIFFICULTY.)
+  if (!RADICAL_RED() && VarGet(C.VAR_GAME_DIFFICULTY) >= C.OPTIONS_HARD_DIFFICULTY && gSpecialSpeciesFlags(species).smartWild)
     return C.AI_SCRIPT_CHECK_BAD_MOVE | C.AI_SCRIPT_SEMI_SMART;
 
   if (gSpecialSpeciesFlags(species).smartWild) {
@@ -930,6 +936,8 @@ export function AI_TrySwitchOrUseItem(): void {
       lastActionDecision = "switch";
     } else if (G.battleTypeFlags & C.BATTLE_TYPE_INGAME_PARTNER && GetBattlerPosition(G.activeBattler) === C.B_POSITION_PLAYER_RIGHT) {
       // an in-game partner doesn't use items
+    } else if (RADICAL_RED()) {
+      // Radical Red's trainers never use items (per rr-calc).
     } else if (ShouldAIUseItem()) {
       ret = true;
       lastActionDecision = "item";
@@ -1332,6 +1340,8 @@ const CHEESING_BY_SWITCHING_OFTEN = 2;
 
 /** RechooseAIMoveAfterSwitchIfNecessary: after the player switches, the AI may pick a new move if it was cheesed. */
 export function RechooseAIMoveAfterSwitchIfNecessary(): void {
+  // The anti-cheese rechoice is compiled out in Radical Red (no VAR_GAME_DIFFICULTY).
+  if (RADICAL_RED()) return;
   if (SIDE(G.bankSwitching) === B_SIDE_PLAYER && BATTLER_ALIVE(G.bankSwitching)) {
     const foe1 = FOE(G.bankSwitching);
 
@@ -1454,6 +1464,7 @@ function UpdateCurrentTargetByMoveTarget(moveTarget: number, aiBank: number): vo
 /** TryChangeMoveTargetToCounterPlayerProtectCheese: if the player Protects from Fake Out (or a first-turn
  * single-target move) in doubles, the AI hits the other foe instead. */
 export function TryChangeMoveTargetToCounterPlayerProtectCheese(): void {
+  if (RADICAL_RED()) return; // compiled out (no VAR_GAME_DIFFICULTY)
   const playerBank = G.battleStruct.moveTarget[G.bankAttacker];
 
   if (
@@ -1483,7 +1494,7 @@ export function PickRaidBossRepeatedMove(moveLimitations: number): void {
     return;
   }
 
-  if (G.ai.aiFlags > C.AI_SCRIPT_CHECK_BAD_MOVE && VarGet(C.VAR_GAME_DIFFICULTY) !== C.OPTIONS_EASY_DIFFICULTY) {
+  if (G.ai.aiFlags > C.AI_SCRIPT_CHECK_BAD_MOVE && (RADICAL_RED() || VarGet(C.VAR_GAME_DIFFICULTY) !== C.OPTIONS_EASY_DIFFICULTY)) {
     PickNewAIMove(G.bankAttacker, true, true);
   } else {
     // Model: the C rerolls AIRandom() & 3 until it hits a usable move, i.e. a uniform pick among them.
@@ -1549,7 +1560,7 @@ export function OpponentHandleChooseMove(): void {
   if (
     G.battleTypeFlags & (C.BATTLE_TYPE_TRAINER | C.BATTLE_TYPE_OAK_TUTORIAL | C.BATTLE_TYPE_SAFARI | C.BATTLE_TYPE_ROAMER) ||
     FlagGet(C.FLAG_SMART_WILD) ||
-    difficulty === C.OPTIONS_EXPERT_DIFFICULTY || // wild Pokémon are smart in expert mode
+    (!RADICAL_RED() && difficulty === C.OPTIONS_EXPERT_DIFFICULTY) || // wild Pokémon are smart in expert mode (not in RR)
     G.battleTypeFlags & C.BATTLE_TYPE_SHADOW_WARRIOR ||
     (!(G.battleTypeFlags & C.BATTLE_TYPE_TRAINER) && WildMonIsSmart(G.activeBattler))
     // Not modelled: 6-star raid bosses (IsRaidBattle() && gRaidBattleStars >= 6), RAID_BATTLE_END.

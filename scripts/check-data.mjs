@@ -13,3 +13,7 @@ if (!existsSync("data-source/generated/unbound/meta.json") || !existsSync("data-
   console.error("Missing data-source/generated/unbound/meta.json.\nRun: sh scripts/download-unbound.sh && npm run data:unbound");
   process.exit(1);
 }
+if (!existsSync("data-source/generated/radicalred/meta.json")) {
+  console.error("Missing data-source/generated/radicalred/meta.json.\nRun: sh scripts/download-radicalred.sh && npm run data:radicalred");
+  process.exit(1);
+}

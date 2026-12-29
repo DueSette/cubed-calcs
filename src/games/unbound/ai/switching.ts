@@ -28,7 +28,7 @@ import { gBattleMoves, gSpecialMoveFlags, speciesById, speciesId } from "./data.
 import {
   ABILITY, ABILITY_ON_OPPOSING_FIELD, BATTLER_ALIVE, BIT_FLANK, C, CHOICED_MOVE, emptyDamageCalc, emptyPokemon, FOE,
   G, GetBattlerAtPosition, GetBattlerPosition, gBitTable, idiv, IS_BEHIND_SUBSTITUTE, IS_DOUBLE_BATTLE,
-  IS_SINGLE_BATTLE, IsDoubleBattle, ITEM, MAX_MON_MOVES, PARTNER, PARTY_SIZE, SIDE, SPECIES, SPECIES_CANT_BATTLE,
+  IS_SINGLE_BATTLE, IsDoubleBattle, ITEM, MAX_MON_MOVES, PARTNER, PARTY_SIZE, RADICAL_RED, SIDE, SPECIES, SPECIES_CANT_BATTLE,
   STAT_ACC, STAT_ATK, STAT_EVASION, STAT_SPATK, STAT_SPEED, STAT_STAGE, toS16, toU16, toU32, toU8, type Pokemon,
 } from "./state.ts";
 import {
@@ -104,6 +104,8 @@ export function ShouldSwitch(party: Pokemon[], firstId: number, lastId: number):
   }
 
   if (availableToSwitch === 0) return false;
+  // Radical Red: on a random quarter of its turns the AI skips every switching check (per rr-calc).
+  if (RADICAL_RED() && G.rng.below(4, 1)) return false;
   if (FindMonThatAbsorbsOpponentsMove(party, firstId, lastId)) return true;
   if (PassOnWish(party, firstId, lastId)) return true;
   if (CanStopLockedMove()) return true;
@@ -398,6 +400,7 @@ function FindMonThatAbsorbsOpponentsMove(party: Pokemon[], firstId: number, last
   switch (moveType) {
     case "Fire":
       absorbingTypeAbility1 = absorbingTypeAbility2 = absorbingTypeAbility3 = "ABILITY_FLASHFIRE";
+      if (RADICAL_RED()) absorbingTypeAbility2 = "ABILITY_WELLBAKEDBODY"; // per rr-calc
       break;
     case "Electric":
       absorbingTypeAbility1 = "ABILITY_VOLTABSORB";
@@ -411,6 +414,11 @@ function FindMonThatAbsorbsOpponentsMove(party: Pokemon[], firstId: number, last
       break;
     case "Grass":
       absorbingTypeAbility1 = absorbingTypeAbility2 = absorbingTypeAbility3 = "ABILITY_SAPSIPPER";
+      break;
+    case "Ground":
+      // Radical Red: Earth Eater takes Ground moves (per rr-calc).
+      if (!RADICAL_RED()) return false;
+      absorbingTypeAbility1 = absorbingTypeAbility2 = absorbingTypeAbility3 = "ABILITY_EARTHEATER";
       break;
     default:
       return false;
@@ -518,7 +526,8 @@ function ShouldSwitchIfNaturalCureOrRegenerator(party: Pokemon[]): boolean {
         if (!IsMonOfType(best, "Poison") || !CheckMonGrounding(best)) return false; // Can't absorb them
       }
 
-      if (mon.status1 & (C.STATUS1_SLEEP | C.STATUS1_FREEZE)) proceed = true;
+      // FROSTBITE (Radical Red): a frostbitten Pokémon isn't stuck, so only sleep counts at any HP.
+      if (mon.status1 & (C.STATUS1_SLEEP | (RADICAL_RED() ? 0 : C.STATUS1_FREEZE))) proceed = true;
       else if (mon.status1 && mon.hp >= idiv(mon.maxHP, 2) && !IsDynamaxed(a)) proceed = true;
       else return false;
       break;
@@ -953,6 +962,10 @@ function ShouldSwitchToAvoidDeath(party: Pokemon[]): boolean {
       if (ability !== "ABILITY_QUICKFEET" && ability !== "ABILITY_NATURALCURE") return false;
     }
 
+    // Radical Red: Phoenix Down stays in while its revive is unused (per rr-calc). Not modelled: whether it was
+    // used already; like rr-calc, it is taken as unused.
+    if (RADICAL_RED() && ABILITY(a) === "ABILITY_PHOENIXDOWN") return false;
+
     // Aegislash should King's Shield instead.
     if ((SPECIES(a) === "SPECIES_AEGISLASH" || SPECIES(a) === "SPECIES_AEGISLASH_BLADE")
     && G.disableStructs[a].protectUses === 0
@@ -1282,9 +1295,10 @@ function ShouldSaveSweeperForLater(party: Pokemon[]): boolean {
 
   if (IS_SINGLE_BATTLE()
   && toU32(G.ai.aiFlags) > C.AI_SCRIPT_CHECK_BAD_MOVE
-  && AISaveSweeperForLaterDifficultyCheck()
+  // Radical Red isn't built with UNBOUND (no difficulty check) and has FROSTBITE (no frozen check).
+  && (RADICAL_RED() || AISaveSweeperForLaterDifficultyCheck())
   && !IsDynamaxed(a)
-  && !(G.battleMons[a].status1 & C.STATUS1_FREEZE)
+  && (RADICAL_RED() || !(G.battleMons[a].status1 & C.STATUS1_FREEZE))
   && (!(G.battleMons[a].status1 & C.STATUS1_PARALYSIS)
    || ((ability = ABILITY(a)) === "ABILITY_QUICKFEET" || ability === "ABILITY_GUTS"))
   && IsClassDamager(GetBankFightingStyle(a))
@@ -1534,7 +1548,8 @@ export function CalcMostSuitableMonToSwitchInto(): number {
     if (!(consideredMon.species !== "SPECIES_NONE"
     && consideredMon.hp > 0
     && !consideredMon.isEgg
-    && (!(consideredMon.condition & (C.STATUS1_SLEEP | C.STATUS1_FREEZE)) || consideredMon.condition === 1) // Awake, or waking up
+    // (FROSTBITE in Radical Red: frostbite doesn't count.)
+    && (!(consideredMon.condition & (C.STATUS1_SLEEP | (RADICAL_RED() ? 0 : C.STATUS1_FREEZE))) || consideredMon.condition === 1) // Awake, or waking up
     && i !== G.battlerPartyIndexes[battlerIn1]
     && i !== G.battlerPartyIndexes[battlerIn2]
     && i !== G.battleStruct.monToSwitchIntoId[battlerIn1]
@@ -1975,6 +1990,8 @@ function IsGoodIdeaToDoShiftSwitch(aiBank: number, playerBank: number): boolean 
  * when it decided not to). Sets G.activeBattler to the opponent's left battler like the C.
  */
 export function ShouldDoAIShiftSwitch(): boolean {
+  // Radical Red doesn't define VAR_GAME_DIFFICULTY, which compiles the whole check out: never a shift switch.
+  if (RADICAL_RED()) return false;
   // TODO(port): MAPSEC_SS_MARINE isn't in C and GetCurrentRegionMapSectionId reads 0, so the S.S. Marine rule
   // never fires.
   const onSSMarine = C.MAPSEC_SS_MARINE !== undefined && GetCurrentRegionMapSectionId() === C.MAPSEC_SS_MARINE;

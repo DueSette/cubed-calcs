@@ -4,7 +4,7 @@
 // (GetMonData, CalculateMonStats...), event flags / vars and the controller's reply. Same names and parameters as the
 // C; see PORTING.md for the conventions.
 
-import { meta } from "../../../data/unbound.ts";
+import { meta } from "../../cfru/data.ts";
 import {
   ItemId_GetHoldEffect, ItemId_GetHoldEffectParam, ItemId_GetPocket, gBaseStats, gBattleMoves, gItemEffectTable,
   gSpecialMoveFlags, gStatStageRatios,
@@ -13,7 +13,7 @@ import {
   ABILITY, ABILITY_ON_OPPOSING_FIELD, B_SIDE_OPPONENT, B_SIDE_PLAYER, BATTLER_ALIVE, BATTLER_MAX_HP, BATTLER_SEMI_INVULNERABLE, C, FOE, G,
   GetBattlerPosition, IS_DOUBLE_BATTLE, IS_SINGLE_BATTLE, ITEM, MAX_MON_MOVES, PARTNER, PARTY_SIZE, SIDE, SPECIES,
   STAT_CAN_RISE, STAT_STAGE, STAT_STAGE_MAX, STAT_STAGE_MIN, gBitTable, idiv, toS8, toU16, typeId, udivsi,
-  type Pokemon,
+  type Pokemon, RADICAL_RED,
 } from "./state.ts";
 import {
   APPLY_QUICK_STAT_MOD, BankHasTailwind, BypassesScreens, CalcMoveSplit, CanTransferItem,
@@ -434,6 +434,7 @@ function BankMovedBefore(bank1: number, bank2: number): boolean {
 
 /** BypassesFog (Unbound): screen-bypassing abilities, Keen Eye, Utility Umbrella-like items. */
 function BypassesFog(ability: string, itemEffect: string): boolean {
+  if (RADICAL_RED()) return false; // the rule is UNBOUND-only
   return BypassesScreens(ability) || ability === "ABILITY_KEENEYE" || ItemEffectIgnoresSunAndRain(itemEffect);
 }
 
@@ -489,8 +490,12 @@ export function GetBurnDamage(bank: number): number {
   return damage;
 }
 
-/** GetFrostbiteDamage: FROSTBITE isn't enabled in CFRU's config, so always 0. */
-export function GetFrostbiteDamage(_bank: number): number {
+/** GetFrostbiteDamage: FROSTBITE is off in CFRU's config (Unbound: always 0) but on in Radical Red: 1/16 max HP
+ * (OLD_BURN_DAMAGE is off), not with Magic Guard. */
+export function GetFrostbiteDamage(bank: number): number {
+  if (!RADICAL_RED()) return 0;
+  if (G.battleMons[bank].status1 & C.STATUS1_FREEZE && ABILITY(bank) !== "ABILITY_MAGICGUARD")
+    return MathMax(1, idiv(GetBaseMaxHP(bank), 16));
   return 0;
 }
 
@@ -1192,7 +1197,8 @@ export function PriorityCalc(bank: number, action: number, move: string): number
         break;
     }
 
-    if (move === "MOVE_GRASSYGLIDE" && G.terrainType === C.GRASSY_TERRAIN && CheckGrounding(bank)) ++priority;
+    // Radical Red doesn't check that the user is grounded (per rr-calc).
+    if (move === "MOVE_GRASSYGLIDE" && G.terrainType === C.GRASSY_TERRAIN && (RADICAL_RED() || CheckGrounding(bank))) ++priority;
   }
   return toS8(priority);
 }

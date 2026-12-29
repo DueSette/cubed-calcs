@@ -18,7 +18,12 @@
 // AI_SpecialTypeCalc's: an Illusion the AI hasn't seen through and GetAIAbility's predicted ability (e.g. a Mega's
 // ability before it Mega Evolves) only affect the immunity check here, not the multiplier.
 // The engine doesn't know Z-Moves and Max Moves: their damage reads 0 (TODO(port)).
+//
+// Radical Red (cfruGame "radicalred"): the engine applies its damage rules (see engine/damage.ts); here, the type calcs
+// know Corrosion, Bone Zone, Mind's Eye and Draco Barrage (per rr-calc util.ts), the AI counts multi-hit moves as
+// Radical Red's AI does (rr-calc trainer_ai.js), and VAR_GAME_DIFFICULTY (Unbound's own define) is taken as undefined.
 
+import { cfruGame } from "../../cfru/data.ts";
 import { calculateDamage } from "../engine/index.ts";
 import type { Battle, Battler, Field, MoveContext, Side, Status, WeatherKind, WeatherSource, Terrain } from "../../../engine/battle.ts";
 import type { DamageResult } from "../../../engine/damage.ts";
@@ -258,9 +263,12 @@ export function PopulateDamageCalcStructWithBaseDefenderData(data: DamageCalc): 
     const m = G.battleMons[bankDef];
     [data.defense, data.spDefense] = IsWonderRoomActive() ? [m.spDefense, m.defense] : [m.defense, m.spDefense];
     // The AI is kept from "knowing" a resist berry it hasn't seen yet, below Expert (and always in the Frontier).
+    // RR: VAR_GAME_DIFFICULTY is Unbound's own define, taken as undefined there (a guess), so only in the Frontier: the
+    // AI sees the player's resist berry.
     if (data.defItemEffect === "HOLD_EFFECT_WEAKNESS_BERRY" && data.specialFlags & FLAG_AI_CALC
       && IsPlayerInControl(bankDef)
-      && (G.battleTypeFlags & C.BATTLE_TYPE_FRONTIER || VarGet(C.VAR_GAME_DIFFICULTY) < C.OPTIONS_EXPERT_DIFFICULTY))
+      && (G.battleTypeFlags & C.BATTLE_TYPE_FRONTIER
+        || (cfruGame !== "radicalred" && VarGet(C.VAR_GAME_DIFFICULTY) < C.OPTIONS_EXPERT_DIFFICULTY)))
       data.defItemEffect = GetRecordedItemEffect(bankDef);
   }
   data.defenderLoaded = true;
@@ -467,6 +475,7 @@ export function GetNaturalGiftMoveType(item: string): string {
 function ModulateDmgByType(multiplier: number, move: string, moveType: string, defType: string, bankDef: number,
   atkAbility: string, flags: { v: number }, monDef: Pokemon | null): void {
   const checkMonDef = monDef !== null;
+  if (cfruGame === "radicalred" && rrTypeOverride(multiplier, move, moveType, defType, atkAbility)) return;
   if (IsInverseBattle()) {
     if (multiplier === C.TYPE_MUL_NO_EFFECT || multiplier === C.TYPE_MUL_NOT_EFFECTIVE) multiplier = C.TYPE_MUL_SUPER_EFFECTIVE;
     else if (multiplier === C.TYPE_MUL_SUPER_EFFECTIVE) multiplier = C.TYPE_MUL_NOT_EFFECTIVE;
@@ -535,6 +544,22 @@ function ModulateDmgByType(multiplier: number, move: string, moveType: string, d
     G.battleMoveDamage = Math.max(1, idiv(G.battleMoveDamage * multiplier, 10));
   }
 }
+
+/** RR, per rr-calc util.ts getMoveEffectiveness: whether this type step is neutral (no change, no flags) — Corrosion's
+ *  Poison moves on Steel, Bone Zone's bone moves through an immunity, Mind's Eye's Normal / Fighting moves on Ghost,
+ *  Draco Barrage on Fairy. */
+function rrTypeOverride(multiplier: number, move: string, moveType: string, defType: string, atkAbility: string): boolean {
+  if (move === "MOVE_DRACOBARRAGE" && defType === "Fairy") return true;
+  if (multiplier !== C.TYPE_MUL_NO_EFFECT) return false;
+  return (atkAbility === "ABILITY_CORROSION" && moveType === "Poison" && defType === "Steel")
+    || (atkAbility === "ABILITY_MINDSEYE" && defType === "Ghost" && (moveType === "Normal" || moveType === "Fighting"))
+    || rrBoneZone(atkAbility, move);
+}
+
+const RR_BONE_MOVES = new Set(["MOVE_BONECLUB", "MOVE_BONERUSH", "MOVE_BONEMERANG", "MOVE_SHADOWBONE"]);
+/** RR: Bone Zone with a bone move (rr-calc's isBone list) ignores immunities, Levitate and Air Balloon included. */
+const rrBoneZone = (atkAbility: string, move: string) =>
+  cfruGame === "radicalred" && atkAbility === "ABILITY_BONEZONE" && RR_BONE_MOVES.has(move);
 
 function TypeDamageModificationByDefTypes(atkAbility: string, bankDef: number, move: string, moveType: string,
   flags: { v: number }, defType1: string, defType2: string, defType3: string, monDef: Pokemon | null): void {
@@ -624,7 +649,7 @@ export function TypeCalc(move: string, bankAtk: number, bankDef: number, monAtk:
   if (moveType === "Ground" && !CheckGrounding(bankDef)
     && ((defAbility === "ABILITY_LEVITATE" && NO_MOLD_BREAKERS(atkAbility, move)) || defEffect === "HOLD_EFFECT_AIR_BALLOON"
       || G.statuses3[bankDef] & (C.STATUS3_LEVITATING | C.STATUS3_TELEKINESIS) || IsFloatingWithMagnetism(bankDef))
-    && move !== "MOVE_THOUSANDARROWS") {
+    && move !== "MOVE_THOUSANDARROWS" && !rrBoneZone(atkAbility, move)) {
     flags.v |= C.MOVE_RESULT_MISSED | C.MOVE_RESULT_DOESNT_AFFECT_FOE;
   } else if (gSpecialMoveFlags(move).gPowderMoves && !IsAffectedByPowder(bankDef)) {
     flags.v |= C.MOVE_RESULT_MISSED | C.MOVE_RESULT_DOESNT_AFFECT_FOE;
@@ -673,7 +698,7 @@ export function AI_TypeCalc(move: string, bankAtk: number, bankDef: number, monD
   if (moveType === "Ground" && !CheckMonGrounding(monDef)
     && ((defAbility === "ABILITY_LEVITATE" && NO_MOLD_BREAKERS(atkAbility, move))
       || (defEffect === "HOLD_EFFECT_AIR_BALLOON" && defAbility !== "ABILITY_KLUTZ") || IsMonFloatingWithMagnetism(monDef))
-    && move !== "MOVE_THOUSANDARROWS") {
+    && move !== "MOVE_THOUSANDARROWS" && !rrBoneZone(atkAbility, move)) {
     flags = C.MOVE_RESULT_MISSED | C.MOVE_RESULT_DOESNT_AFFECT_FOE;
   } else if (gSpecialMoveFlags(move).gPowderMoves && !IsAffectedByPowderByDetails(defType1, defType2, "0xFF", defAbility, defEffect)) {
     flags |= C.MOVE_RESULT_MISSED | C.MOVE_RESULT_DOESNT_AFFECT_FOE;
@@ -722,7 +747,7 @@ export function AI_SpecialTypeCalc(move: string, bankAtk: number, bankDef: numbe
   if (moveType === "Ground" && !CheckGrounding(bankDef)
     && ((defAbility === "ABILITY_LEVITATE" && NO_MOLD_BREAKERS(atkAbility, move)) || defEffect === "HOLD_EFFECT_AIR_BALLOON"
       || G.statuses3[bankDef] & (C.STATUS3_LEVITATING | C.STATUS3_TELEKINESIS) || IsFloatingWithMagnetism(bankDef))
-    && move !== "MOVE_THOUSANDARROWS") {
+    && move !== "MOVE_THOUSANDARROWS" && !rrBoneZone(atkAbility, move)) {
     flags.v |= C.MOVE_RESULT_MISSED | C.MOVE_RESULT_DOESNT_AFFECT_FOE;
   } else if (gSpecialMoveFlags(move).gPowderMoves && !IsAffectedByPowderByDetails(defType1, defType2, defType3, defAbility, defEffect)) {
     flags.v |= C.MOVE_RESULT_MISSED | C.MOVE_RESULT_DOESNT_AFFECT_FOE;
@@ -991,7 +1016,24 @@ function rollCrit(bankAtk: number, bankDef: number, move: string, monAtk: Pokemo
   G.critMultiplier = chance !== 0 && G.rng.below(chance, 1) ? CRIT_MULTIPLIER() : BASE_CRIT_MULTIPLIER();
 }
 
+/** Radical Red's AI hit tables (rr-calc trainer_ai.js TWO_TO_FIVE_HIT_MOVES / TWO_HIT_MOVES), as CFRU ids. */
+const RR_AI_TWO_TO_FIVE = new Set(["MOVE_ARMTHRUST", "MOVE_BARRAGE", "MOVE_BONERUSH", "MOVE_BULLETSEED", "MOVE_COMETPUNCH",
+  "MOVE_DOUBLESLAP", "MOVE_FURYATTACK", "MOVE_FURYSWIPES", "MOVE_ICICLESPEAR", "MOVE_PINMISSILE", "MOVE_ROCKBLAST",
+  "MOVE_SCALESHOT", "MOVE_SPIKECANNON", "MOVE_TAILSLAP", "MOVE_WATERSHURIKEN", "MOVE_SURGINGSTRIKES", "MOVE_BEATUP",
+  "MOVE_TRIPLEDIVE"]);
+const RR_AI_TWO_HITS = new Set(["MOVE_BONEMERANG", "MOVE_DOUBLEHIT", "MOVE_DOUBLEIRONBASH", "MOVE_DOUBLEKICK",
+  "MOVE_DRAGONDARTS", "MOVE_DUALCHOP", "MOVE_DUALWINGBEAT", "MOVE_GEARGRIND", "MOVE_TWINEEDLE", "MOVE_TWINBEAM",
+  "MOVE_TACHYONCUTTER"]);
+
 function GetNumHitsBasedOnMove(move: string, atkAbility: string, atkSpecies: string): number {
+  // RR's (older) AI: 2-5 hit moves count as 2 (5 with Skill Link), two-hit moves as 2, Triple Kick and Triple Axel as
+  // six times their first hit (the engine's estimate for them is the first hit's power), anything else as 1.
+  if (cfruGame === "radicalred") {
+    if (RR_AI_TWO_TO_FIVE.has(move)) return atkAbility === "ABILITY_SKILLLINK" ? 5 : 2;
+    if (RR_AI_TWO_HITS.has(move)) return 2;
+    if (gBattleMoves(move).effect === "EFFECT_TRIPLE_KICK") return 6;
+    return 1;
+  }
   let numHits = 1;
   if (move === "MOVE_SURGINGSTRIKES" || (move === "MOVE_WATERSHURIKEN" && atkSpecies === "SPECIES_ASHGRENINJA")) numHits = 3;
   else if (gSpecialMoveFlags(move).gTwoToFiveStrikesMoves) numHits = atkAbility === "ABILITY_SKILLLINK" ? 5 : 3;

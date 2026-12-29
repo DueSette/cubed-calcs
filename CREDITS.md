@@ -42,6 +42,19 @@ Neither repository has a licence file, so, as for Inclement, this project copies
 the damage formula and AI are our own code following the rules read from that source, and the data is extracted
 on your machine (`scripts/download-unbound.sh`, `npm run data:unbound`) into the git-ignored `data-source/`.
 
+## Pokémon Radical Red
+
+- **Pokémon Radical Red** by **soupercell**. It runs on **Complete Fire Red Upgrade** (above), so it uses the same
+  CFRU engine and AI port as Unbound, with Radical Red's differences switched on.
+- Radical Red's data, trainer teams and the tables read from its ROM (move effects and odds, trainer AI flags) come
+  from **rr-calc** by kvarflow: <https://github.com/kvarflow/rr-calc> (commit `b40777d`), **MIT licence**
+  (Copyright (c) its authors; the licence text is downloaded with the data to `data-source/radicalred/LICENSE`). rr-calc
+  builds on the Radical Red damage calc (<https://github.com/RadicalRedShowdown/damage-calc>, MIT) and the
+  community Radical Red 4.1 Normal and Hardcore boss documents.
+- Where Radical Red's damage and AI differ from CFRU, we follow rr-calc's code and notes, which it says it checked
+  against the game's ROM. The data is downloaded and built on your machine (`scripts/download-radicalred.sh`,
+  `npm run data:radicalred`) into the git-ignored `data-source/`.
+
 ## Code
 
 - This project's code: MIT licence, see [LICENSE](LICENSE).

@@ -2,16 +2,18 @@
 // set_z_effect.c (built as if UNBOUND is defined, with MEGA_EVOLUTION_FEATURE and DYNAMAX_FEATURE on).
 // Names and parameters follow the C; see PORTING.md.
 
-import { species as allSpecies } from "../../../data/unbound.ts";
+import { species as allSpecies } from "../../cfru/data.ts";
 import {
   G, C, ABILITY, SPECIES, ITEM, SIDE, PARTNER, STAT_STAGE, STAT_STAGE_MIN, STAT_STAGE_MAX, BATTLER_ALIVE,
   BATTLER_MAX_HP, IS_SINGLE_BATTLE, IS_TRANSFORMED, MON_CAN_BATTLE, MOVE_FFFF, B_SIDE_PLAYER,
   B_SIDE_OPPONENT, MAX_MON_MOVES, gBitTable, typeId, gRandomTurnNumberMod, idiv, ABILITY_ON_OPPOSING_FIELD,
   type Pokemon,
+  RADICAL_RED,
 } from "./state.ts";
 import {
   gBattleMoves, gBaseStats, gSpecialAbilityFlags, ItemId_GetHoldEffect, ItemId_GetHoldEffectParam, megasOf, moveId,
   moveById, gTrainers, abilityId,
+  trainerData,
 } from "./data.ts";
 import {
   SPLIT, IS_MOLD_BREAKER, GetBankPartyData, IsAbilitySuppressed, GetAbilityLocation, CanBeTrapped, CheckGrounding,
@@ -65,10 +67,11 @@ export function IsMoldBreakerAbility(ability: string): boolean {
 
 export function IsMoxieAbility(ability: string): boolean {
   switch (ability) {
-    case "ABILITY_MOXIE":
-    case "ABILITY_GRIMNEIGH":
     case "ABILITY_ASONE_GRIM":
     case "ABILITY_ASONE_CHILLING":
+      return !RADICAL_RED(); // Radical Red's list has no As One (per rr-calc)
+    case "ABILITY_MOXIE":
+    case "ABILITY_GRIMNEIGH":
     case "ABILITY_BEASTBOOST":
     case "ABILITY_SOULHEART":
     case "ABILITY_BATTLEBOND":
@@ -79,6 +82,8 @@ export function IsMoxieAbility(ability: string): boolean {
 }
 
 export function IsHPAbsorptionAbility(ability: string): boolean {
+  // Radical Red: Earth Eater heals too (per rr-calc).
+  if (RADICAL_RED() && ability === "ABILITY_EARTHEATER") return true;
   return ability === "ABILITY_WATERABSORB" || ability === "ABILITY_VOLTABSORB";
 }
 
@@ -844,6 +849,11 @@ export function CanUseZMove(bank: number, moveIndex: number, move: string): stri
   }
 
   if (IsMegaZMoveBannedBattle() || IsMega(bank) || IsRedPrimal(bank) || IsBluePrimal(bank)) return "MOVE_NONE";
+
+  // Radical Red (per rr-calc): trainers use Z-Moves in Hardcore only (in Normal only after the game is cleared, which
+  // the calculator doesn't model).
+  if (RADICAL_RED() && SIDE(bank) === B_SIDE_OPPONENT
+    && trainerData(G.trainerBattleOpponent_A)?.difficulty !== "hardcore") return "MOVE_NONE";
 
   const item = GetBankPartyData(bank).item;
   if (IsZCrystal(item) || item === "ITEM_ULTRANECROZIUM_Z") {

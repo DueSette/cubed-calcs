@@ -310,7 +310,7 @@ export function AiPanel(props: AiPanelProps) {
       <h3>What the AI knows</h3>
       {info.aiSeesSets && (
         <p className="muted small">{info.short}'s AI reads your Pokémon's real moves, ability and item. It only goes by what it
-          has seen for the moves you've used, and for a resist berry, which it doesn't count until it has seen it (below Insane).</p>
+          has seen for the moves you've used, and for a resist berry, which it doesn't count until it has seen it (below {info.difficulties[info.difficulties.length - 1]}).</p>
       )}
       <div className="toggles">
         <Toggle label="Its first turn out" value={firstTurn} onChange={setFirstTurn} />
@@ -324,7 +324,7 @@ export function AiPanel(props: AiPanelProps) {
             <div className="toggles">
               {!info.aiSeesSets && <Toggle label="Ability seen" value={k.abilityKnown} onChange={(v) => setK(i, { abilityKnown: v })} />}
               <Toggle label="Item seen" value={k.itemKnown} onChange={(v) => setK(i, { itemKnown: v })}
-                title={info.aiSeesSets ? "Only matters for a resist berry, below Insane" : undefined} />
+                title={info.aiSeesSets ? `Only matters for a resist berry, below ${info.difficulties[info.difficulties.length - 1]}` : undefined} />
             </div>
             {own.length > 0 && (
               <div className="toggles">

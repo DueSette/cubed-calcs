@@ -11,9 +11,20 @@
 
 import constants from "../../../../data-source/generated/unbound-ai/constants.json" with { type: "json" };
 import type { Rng } from "../../../ai/rng.ts";
+import { cfruGame } from "../../cfru/data.ts";
 
 /** Numeric #defines and enum values from CFRU's headers (scripts/build-unbound-ai-data.mjs). */
 export const C = constants as typeof constants & Record<string, number>;
+
+/**
+ * Radical Red's build of CFRU instead of Unbound's (src/games/cfru/data.ts). Radical Red isn't built with UNBOUND (nor
+ * with Unbound's VAR_GAME_DIFFICULTY), has FROSTBITE on, and its AI differs from CFRU's in places; those differences
+ * are per rr-calc (github.com/kvarflow/rr-calc @ b40777d, MIT: src/js/trainer_ai.js, checked by its author against
+ * the decompiled ROM). Read it inside functions only (the game is installed before any AI code runs).
+ */
+export function RADICAL_RED(): boolean {
+  return cfruGame === "radicalred";
+}
 
 export const MAX_BATTLERS_COUNT = 4;
 export const MAX_MON_MOVES = 4;

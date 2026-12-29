@@ -1,5 +1,6 @@
 // Smoke tests for the Unbound AI port: real trainers from the doc against a level-50 Swampert, through the same
 // path the page uses (buildState → predictTurn / predictReplacement).
+import "../install.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { trainers } from "../../../data/unbound.ts";

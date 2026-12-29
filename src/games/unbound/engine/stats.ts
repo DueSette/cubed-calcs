@@ -1,7 +1,7 @@
 // Stats as CFRU computes them (build_pokemon.c / the vanilla CalculateMonStats): the Gen 3+ formula, natures ×1.1 / ×0.9
 // rounded down, Shedinja always 1 HP. Our own code: the rules are the game's, the code is not copied.
 
-import { meta, species as allSpecies } from "../../../data/unbound.ts";
+import { meta, species as allSpecies } from "../../cfru/data.ts";
 import type { Stats } from "../../../data/types.ts";
 import { div } from "./common.ts";
 
