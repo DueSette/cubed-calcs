@@ -28,6 +28,8 @@ jobs:
       - run: npm run data:radicalred
       - run: sh scripts/download-emeraldkaizo.sh
       - run: npm run data:emeraldkaizo
+      - run: sh scripts/download-platinumkaizo.sh
+      - run: npm run data:platinumkaizo
       - run: npm test
       - run: npm run build
       - uses: actions/upload-pages-artifact@v3

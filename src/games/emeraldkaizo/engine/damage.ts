@@ -18,7 +18,7 @@
 // - Charge doubles only moves whose listed type is Electric (not Hidden Power / Weather Ball turned Electric).
 // - Plus / Minus look at every battler on the field, the foes included.
 // - Explosion / Self-Destruct halve the target's Defense (and spread moves are only halved for MOVE_TARGET_BOTH:
-//   Earthquake, Surf, Explosion and other moves that also hit the partner take no doubles cut).
+//   Earthquake, Explosion and other moves that also hit the partner take no doubles cut).
 // - Struggle skips the type step entirely: no STAB, and it hits Ghosts.
 // - A crit ignores the attacker's lowered and the target's raised stages, and screens; nothing else.
 // - Beat Up is typeless (no STAB, no type chart, Wonder Guard can't stop it) and uses base stats.

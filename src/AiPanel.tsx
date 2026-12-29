@@ -220,6 +220,14 @@ export function AiPanel(props: AiPanelProps) {
     MOVE_TARGET_OPPONENTS_FIELD: "your side",
     MOVE_TARGET_USER: "itself",
     MOVE_TARGET_RANDOM: "a random one of yours",
+    // Platinum's ranges (Platinum Kaizo).
+    RANGE_ADJACENT_OPPONENTS: "both of yours",
+    RANGE_ALL_ADJACENT: "everyone else",
+    RANGE_FIELD: "everyone",
+    RANGE_OPPONENT_SIDE: "your side",
+    RANGE_USER: "itself",
+    RANGE_USER_SIDE: "its own side",
+    RANGE_RANDOM_OPPONENT: "a random one of yours",
   };
   const choiceText = (c: AiChoice) =>
     c.kind === "move"
@@ -313,7 +321,7 @@ export function AiPanel(props: AiPanelProps) {
       <h3>What the AI knows</h3>
       {info.aiSeesSets && (
         <p className="muted small">{info.short}'s AI reads your Pokémon's real moves, ability and item. It only goes by what it
-          has seen for the moves you've used, and for a resist berry, which it doesn't count until it has seen it (below {info.difficulties[info.difficulties.length - 1]}).</p>
+          has seen for the moves you've used{info.id === "unbound" ? `, and for a resist berry, which it doesn't count until it has seen it (below ${info.difficulties[info.difficulties.length - 1]})` : ""}.</p>
       )}
       <div className="toggles">
         <Toggle label="Its first turn out" value={firstTurn} onChange={setFirstTurn} />
@@ -327,7 +335,7 @@ export function AiPanel(props: AiPanelProps) {
             <div className="toggles">
               {!info.aiSeesSets && <Toggle label="Ability seen" value={k.abilityKnown} onChange={(v) => setK(i, { abilityKnown: v })} />}
               <Toggle label="Item seen" value={k.itemKnown} onChange={(v) => setK(i, { itemKnown: v })}
-                title={info.aiSeesSets ? `Only matters for a resist berry, below ${info.difficulties[info.difficulties.length - 1]}` : undefined} />
+                title={info.aiSeesSets ? (info.id === "unbound" ? `Only matters for a resist berry, below ${info.difficulties[info.difficulties.length - 1]}` : "The AI already knows your item") : undefined} />
             </div>
             {own.length > 0 && (
               <div className="toggles">
@@ -356,7 +364,7 @@ export function AiPanel(props: AiPanelProps) {
         );
       })}
       <p className="muted small">
-        AI flags{tB ? ` (${t?.name} and ${tB.name} together, as the game does)` : ""}: {flagNames.map((f) => f.replace("AI_FLAG_", "").toLowerCase().replaceAll("_", " ")).join(", ")}.
+        AI flags{tB ? ` (${t?.name} and ${tB.name} together, as the game does)` : ""}: {flagNames.map((f) => f.replace(/^AI_(FLAG|SCRIPT)_/, "").toLowerCase().replaceAll("_", " ")).join(", ")}.
         {info.id === "inclement" && "No Inclement trainer carries bag items, so the AI never uses Potions or X items."}
       </p>
     </section>

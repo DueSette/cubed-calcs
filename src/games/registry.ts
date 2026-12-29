@@ -12,6 +12,7 @@ export const GAMES: GameEntry[] = [
   { id: "unbound", name: "Unbound", load: () => import("./unbound.ts") },
   { id: "radicalred", name: "Radical Red", load: () => import("./radicalred.ts") },
   { id: "emeraldkaizo", name: "Emerald Kaizo", load: () => import("./emeraldkaizo.ts") },
+  { id: "platinumkaizo", name: "Platinum Kaizo", load: () => import("./platinumkaizo.ts") },
 ];
 
 export const DEFAULT_GAME = "inclement";

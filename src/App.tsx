@@ -106,13 +106,17 @@ const areaSearch = areas.map((a) => ({ ...a, words: searchWords(a.name) }));
 // ---------- Your rival's version ----------
 // The rival has a team for each starter, and is May (you play Brendan) or Brendan (you play May). Ids end in YOUR
 // starter: TRAINER_MAY_ROUTE_103_MUDKIP is the May you meet when you chose Mudkip (she has Treecko).
-type Starter = "TREECKO" | "TORCHIC" | "MUDKIP";
-type RivalPref = { rival?: "MAY" | "BRENDAN"; starter?: Starter };
-const RIVAL_ID = /^TRAINER_(MAY|BRENDAN)_.+_(TREECKO|TORCHIC|MUDKIP)$/;
+// Platinum Kaizo does the same with Barry (TRAINER_BARRY_2_TURTWIG) and the Dawn/Lucas tag partners.
+type Starter = "TREECKO" | "TORCHIC" | "MUDKIP" | "TURTWIG" | "CHIMCHAR" | "PIPLUP";
+type RivalPref = { rival?: string; starter?: Starter };
+const RIVAL_ID = /^TRAINER_(MAY|BRENDAN|BARRY|DAWN|LUCAS)_.+_(TREECKO|TORCHIC|MUDKIP|TURTWIG|CHIMCHAR|PIPLUP)$/;
 const STARTER_LINES: Record<Starter, RegExp> = {
   TREECKO: /^SPECIES_(TREECKO|GROVYLE|SCEPTILE)(_|$)/,
   TORCHIC: /^SPECIES_(TORCHIC|COMBUSKEN|BLAZIKEN)(_|$)/,
   MUDKIP: /^SPECIES_(MUDKIP|MARSHTOMP|SWAMPERT)(_|$)/,
+  TURTWIG: /^SPECIES_(TURTWIG|GROTLE|TORTERRA)(_|$)/,
+  CHIMCHAR: /^SPECIES_(CHIMCHAR|MONFERNO|INFERNAPE)(_|$)/,
+  PIPLUP: /^SPECIES_(PIPLUP|PRINPLUP|EMPOLEON)(_|$)/,
 };
 const RIVAL_KEY = storageKey("settings.rival");
 const loadRivalPref = (): RivalPref => { try { return JSON.parse(localStorage.getItem(RIVAL_KEY) ?? "{}"); } catch { return {}; } };
@@ -779,6 +783,14 @@ export default function App() {
   const loadTrainerMon = (trainer: string, party: Setup[], index: number, isDouble: boolean) => {
     // A new opponent: inverse on for the trainers known to fight that way, off otherwise (you can still flip it).
     if (enemyTrainer?.trainer !== trainer) setRooms((r) => ({ ...r, inverse: INVERSE_TRAINERS.has(trainer) }));
+    // Games whose data says where each fight happens (Platinum Kaizo): the map's weather, Trick Room and Gravity,
+    // which last the whole battle. Set on a new opponent; you can still change them.
+    const where = trainers[trainer] as { weather?: WeatherKind; trickRoom?: boolean; gravity?: boolean } | undefined;
+    if (enemyTrainer?.trainer !== trainer && info.id === "platinumkaizo" && where) {
+      setWeather(where.weather ?? "none");
+      setWeatherSource("ability");
+      setRooms((r) => ({ ...r, trickRoom: !!where.trickRoom, gravity: !!where.gravity }));
+    }
     // A new two-on-two fight with a partner on your side: load both opponents and your partner.
     if (enemyTrainer?.trainer !== trainer && trainers[trainer]?.withTrainer) {
       openFight(trainer, playerLevel, trainerEvs);
@@ -985,7 +997,7 @@ const SITUATIONAL: Record<string, Situational> = {
   EFFECT_FURY_CUTTER: { tell: "at full power (4th hit in a row)", ctx: { furyCutterCount: 4 } },
   EFFECT_ROLLOUT: { tell: "on the 5th hit", ctx: { rolloutHit: 5 } },
 };
-/** Games that check these by move rather than by effect (Unbound): move id without underscores → SITUATIONAL key. */
+/** Games that check these by move rather than by effect (Unbound; Platinum Kaizo, whose effects are numbers): move id without underscores → SITUATIONAL key. */
 const SITUATIONAL_BY_MOVE: Record<string, string> = {
   MOVEPAYBACK: "EFFECT_PAYBACK", MOVEBOLTBEAK: "EFFECT_BOLT_BEAK", MOVEFISHIOUSREND: "EFFECT_BOLT_BEAK",
   MOVEREVENGE: "EFFECT_REVENGE", MOVEAVALANCHE: "EFFECT_REVENGE", MOVEPURSUIT: "EFFECT_PURSUIT",
@@ -996,7 +1008,9 @@ const SITUATIONAL_BY_MOVE: Record<string, string> = {
 function situationalFor(move: string, ability: string): Situational | null {
   const m = moves[move];
   if (!m || m.power === 0) return null;
-  const s = SITUATIONAL[m.effect] ?? SITUATIONAL[SITUATIONAL_BY_MOVE[move.replace(/_/g, "")]];
+  // By move only while the move keeps its original effect (Platinum Kaizo turned Rollout into a plain hit: vanillaEffect).
+  const byMove = (m as { vanillaEffect?: number }).vanillaEffect === undefined ? SITUATIONAL_BY_MOVE[move.replace(/_/g, "")] : undefined;
+  const s = SITUATIONAL[m.effect] ?? (byMove ? SITUATIONAL[byMove] : undefined);
   if (s) return s;
   if (sameId(ability, "ABILITY_ANALYTIC") && !sameId(move, "MOVE_FUTURE_SIGHT") && !sameId(move, "MOVE_DOOM_DESIRE"))
     return { tell: "with Analytic, if it moves last", ctx: { movesLast: true }, order: "last" };

@@ -147,7 +147,7 @@ export function buildState(sc: Scenario): BattleState {
   // Radical Red has no VAR_GAME_DIFFICULTY (its Normal / Hardcore modes are separate teams in the data): left unset.
   if (!RADICAL_RED()) s.vars[C.VAR_GAME_DIFFICULTY] = gameDifficulty(sc.enemy.trainer, sc.difficulty);
   if (sc.inverse) s.flags.add(C.FLAG_INVERSE);
-  s.battleResults.battleTurnCounter = Math.max(0, (sc.battleTurn ?? 1) - 1);
+  s.battleResults.battleTurnCounter = sc.battleTurn ?? 1; // 0 on the battle's first turn (the panel's "first turn out")
 
   // Battlers: 0 player left, 1 opponent left, 2 player right, 3 opponent right.
   for (let b = 0; b < 4; b++) {

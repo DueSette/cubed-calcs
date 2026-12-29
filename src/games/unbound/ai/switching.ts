@@ -278,7 +278,7 @@ function ShouldSwitchIfOnlyBadMovesLeft(party: Pokemon[]): boolean {
 }
 
 /** Whether to send in `mon` (which has one of the absorbing abilities) to take the predicted move. Rules:
- * a mon already used for an absorb switch only goes in again 25% of the time (75% after a recent switch); never
+ * a mon already used for an absorb switch is held back 25% of the time (75% after a recent switch); never
  * when it'd faint to hazards; in singles, an HP-absorbing mon at full HP only goes in if the move would hurt. */
 function TypeAbosorbingSwitchAbilityCheck(mon: Pokemon, monId: number, predictedMove: string,
   absorbingTypeAbility1: string, absorbingTypeAbility2: string, absorbingTypeAbility3: string): boolean {

@@ -49,6 +49,18 @@
   --accent: #b18cff;
   --accent-bg: #46336f;
 }
+:root[data-game="platinumkaizo"] {
+  --glow-1: #26303d;
+  --glow-2: #2b2638;
+  --bg: #121418;
+  --panel: #1f232a;
+  --panel-2: #181b21;
+  --border: #3c4350;
+  --input: #14161b;
+  --muted: #a3abb8;
+  --accent: #9fc3e6;
+  --accent-bg: #2c4257;
+}
 :root[data-game="emeraldkaizo"] {
   --glow-1: #3a2c10;
   --glow-2: #142f2a;

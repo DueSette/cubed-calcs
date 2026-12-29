@@ -69,6 +69,23 @@ damage formula and the AI script interpreter are our own code following the rule
 is extracted on your machine (`scripts/download-emeraldkaizo.sh`, `npm run data:emeraldkaizo`) into the git-ignored
 `data-source/`.
 
+## Pokémon Platinum Kaizo
+
+- **Pokémon Platinum Kaizo** by **SinisterHoodedFigure** and **Mr. Keating**; its official documentation (Google
+  Sheets, by them and their community) gives each trainer's location and notes.
+- **PKCalc** by **MarcinInDisguise** (MIT, based on Smogon's damage calculator by Honko and contributors): every
+  trainer's sets and the hack's species, move, item and ability tables: <https://github.com/MarcinInDisguise/PKCalc>
+  (commit `c7a408e`).
+- **kaizo-battle-planner** by **Deriohig** (MIT): its notes on how the hack's ROM differs from vanilla Platinum (the AI
+  script fix, the 96 changed move effects, the engine changes) and parts of its Gen 4 code, credited where used:
+  <https://github.com/Deriohig/kaizo-battle-planner> (commit `35c050a`).
+- **pret/pokeplatinum** (<https://github.com/pret/pokeplatinum>, commit `458f659`): vanilla Platinum's trainer AI script,
+  read at build time and run by our own interpreter, and the rules of its battle code. It has no licence, so no code is
+  copied from it.
+
+The data is downloaded and built on your machine (`scripts/download-platinumkaizo.sh`, `npm run data:platinumkaizo`)
+into the git-ignored `data-source/`.
+
 ## Code
 
 - This project's code: MIT licence, see [LICENSE](LICENSE).

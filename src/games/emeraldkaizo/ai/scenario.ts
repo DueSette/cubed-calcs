@@ -127,7 +127,7 @@ export function buildState(sc: EkScenario): BattleState {
     | (sc.player.partner ? K.BATTLE_TYPE_INGAME_PARTNER | K.BATTLE_TYPE_MULTI : 0);
   s.trainerA = sc.enemy.trainer;
   s.trainerB = sc.enemy.trainerB ?? "";
-  s.battleTurnCounter = Math.max(0, (sc.battleTurn ?? 1) - 1);
+  s.battleTurnCounter = sc.battleTurn ?? 1; // 0 on the battle's first turn (the panel's "first turn out")
   const badges = Math.max(0, Math.min(8, sc.badges ?? 0));
   for (let i = 0; i < 8; i++) s.badges[i] = i < badges;
 
