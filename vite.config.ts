@@ -5,5 +5,5 @@ import react from "@vitejs/plugin-react";
 // `npm run dev` keeps the root path.
 export default defineConfig(({ command }) => ({
   plugins: [react()],
-  base: command === "build" ? "/inclement-calc/" : "/",
+  base: command === "build" ? "/cubed-calcs/" : "/",
 }));

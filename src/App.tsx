@@ -542,7 +542,7 @@ export default function App() {
     if (h.difficulty) setDifficulty(h.difficulty);
     if (h.playerLevel) setPlayerLevel(h.playerLevel);
     if (h.trainer) { rememberRival(h.trainer); openFight(h.trainer, level, evsOn); }
-    if (h.trainerMissing) h.errors.unshift(`Couldn't find the trainer "${h.trainerMissing}" in Inclement's data: pick it in the opponent's panel.`);
+    if (h.trainerMissing) h.errors.unshift(`Couldn't find the trainer "${h.trainerMissing}" in ${info.short}'s data: pick it in the opponent's panel.`);
     const saved = boxRef.current;
     const allKnown = h.mons.length > 0 && h.mons.every((m) => m.pid !== undefined && saved.some((e) => e.pid === m.pid));
     if (allKnown) applyHandoff(h, false); // clicked often from NuzDiary: no prompt for Pokémon already saved

@@ -1,14 +1,14 @@
 // Opening the calc from NuzDiary with the run's Pokémon.
 //
-// NuzDiary opens   https://<calc>/#nuzdiary=<data>
+// NuzDiary opens   https://<calc>/?game=<calc game id>#nuzdiary=<data>
 // where <data> is the JSON below, UTF-8, base64url-encoded (no padding). It's in the fragment (#), so it never
-// reaches a server. Numbers are the save's own, decoded here with Inclement's tables (species, move and item
-// constants from its source): NuzDiary doesn't need to know Inclement's numbering.
+// reaches a server. Numbers are the save's own, decoded here with the game's tables (species, move and item
+// constants from its source): NuzDiary doesn't need to know each hack's numbering.
 //
 // {
 //   "v": 1,
 //   "source": "NuzDiary",
-//   "game": "inclement-emerald",
+//   "game": "inclement-emerald",           // or another of NUZDIARY_GAMES
 //   "run": "My run",                       // optional, shown when asking to import
 //   "mons": [{
 //     "pid": 123456789,                    // personality value: matches the same Pokémon on the next import
@@ -27,17 +27,19 @@
 //   "trainer": { "name": "Roxanne", "location": "Rustboro City", "kind": "gym-leader",
 //                "species": ["Aron", "Tyrunt", { "name": "Rattata", "form": "Alola" }], "double": false },
 //   "playerLevel": 15,                     // for trainers whose levels follow yours
-//   "difficulty": "hard"                   // "normal" | "hard" | "challenge" | "insanity"
+//   "difficulty": "hard"                   // one of the game's difficulties, any case
 // }
 //
 // "mons" may be empty (just open the fight). When every Pokémon sent is already saved here (same pid), they're
 // updated without asking. The first living party member goes in slot A (and the second in slot B for doubles).
 //
-// The trainer is matched against Inclement's trainers: same name (letters and digits only, "&" as "and", a class
-// prefix like "Leader" ignored), then the most party species in common (which picks the right rival starter and
-// rematch), then double/single, then words of the location found in the trainer's constant (Spenser in Fortree).
+// The trainer is matched against the game's trainers for the difficulty sent: same name (letters and digits only, "&"
+// as "and", a class prefix like "Leader" ignored; a rival is anyone of the Rival class), then the most party species in
+// common (which picks the right rival starter and rematch), then double/single, then words of the location found in the
+// trainer's constant or location (Spenser in Fortree). Some games name trainers their own way ("Marlon 1"): when nobody
+// of that name fits, the trainer with most of the same team is taken instead.
 
-import { items, meta, moves, species, trainers, type Stats } from "./game.ts";
+import { info, items, meta, moves, species, trainers, type Stats } from "./game.ts";
 import { findSpecies, type ImportedMon } from "./sets.ts";
 
 export interface HandoffMon {
@@ -86,7 +88,7 @@ export interface DecodedHandoff {
   /** Sent trainer that wasn't found, for a note. */
   trainerMissing?: string;
   playerLevel?: number;
-  /** "Normal" | "Hard" | "Challenge" | "Insanity" */
+  /** One of the game's difficulties (info.difficulties) */
   difficulty?: string;
   /** Where it came from, for the import prompt: "NuzDiary" or "your save file". */
   from?: string;
@@ -107,6 +109,11 @@ const NATURES = meta.natures as string[];
 const STATS = ["hp", "atk", "def", "spa", "spd", "spe"] as const;
 
 const HASH_KEY = "nuzdiary";
+
+/** NuzDiary's name for each game → the calc's (src/games/registry.ts) */
+const NUZDIARY_GAMES: Record<string, string> = {
+  "inclement-emerald": "inclement", unbound: "unbound", "radical-red": "radicalred", "emerald-kaizo": "emeraldkaizo",
+};
 
 export function encodeHandoff(h: Handoff): string {
   const bytes = new TextEncoder().encode(JSON.stringify(h));
@@ -137,15 +144,15 @@ export function decodeHandoff(h: Handoff): DecodedHandoff {
     out.errors.push("This link is from a newer NuzDiary than this calc understands.");
     return out;
   }
-  if (h.game && h.game !== "inclement-emerald") out.errors.push(`This calc is for Inclement Emerald; the run is "${h.game}".`);
+  if (h.game && NUZDIARY_GAMES[h.game] !== info.id) out.errors.push(`This calc is for ${info.name}; the run is "${h.game}".`);
+  const diff = info.difficulties.find((d) => d.toLowerCase() === String(h.difficulty ?? "").toLowerCase());
+  if (diff) out.difficulty = diff;
   if (h.trainer?.name) {
-    const key = matchTrainer(h.trainer);
+    const key = matchTrainer(h.trainer, diff);
     if (key) out.trainer = key;
     else out.trainerMissing = h.trainer.name;
   }
   if (typeof h.playerLevel === "number" && h.playerLevel >= 1) out.playerLevel = Math.min(100, Math.round(h.playerLevel));
-  const diff = ["Normal", "Hard", "Challenge", "Insanity"].find((d) => d.toLowerCase() === String(h.difficulty ?? "").toLowerCase());
-  if (diff) out.difficulty = diff;
   h.mons.forEach((m, i) => {
     const sp = SPECIES_BY_ID.get(m.species);
     const who = m.nickname ?? (sp ? species[sp].name : `#${m.species}`);
@@ -206,27 +213,40 @@ function trainerName(name: string): string {
   return cls ? p.slice(cls.length) : p;
 }
 
-export function matchTrainer(t: HandoffTrainer): string | undefined {
-  const name = trainerName(t.name);
-  const candidates = Object.entries(trainers).filter(([, x]) => plain(x.name) === name || trainerName(x.name) === name);
-  if (!candidates.length) return undefined;
+/** Words that say nothing about which place it is */
+const PLACE_WORDS = new Set(["the", "city", "town", "gym", "route", "island", "cave", "tower", "north", "south", "east", "west"]);
+
+export function matchTrainer(t: HandoffTrainer, difficulty?: string): string | undefined {
   const wanted = (t.species ?? [])
     .map((s) => (typeof s === "string" ? findSpecies(s) : findSpecies(s.form ? `${s.name}-${s.form}` : s.name)))
     .filter((s): s is string => !!s);
-  const locationWords = (t.location ?? "").toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length > 2);
-  let best: string | undefined;
-  let bestScore = -1;
-  for (const [key, x] of candidates) {
-    const party = x.party.map((m) => m.species);
-    const overlap = wanted.filter((s) => party.includes(s)).length;
-    const extra = Math.max(0, party.length - wanted.length); // fewer unexplained Pokémon is better
-    const id = key.toLowerCase();
-    const loc = locationWords.filter((w) => id.includes(w)).length;
-    const score = overlap * 100 - (wanted.length ? extra : 0) + (t.double !== undefined && !!x.double === t.double ? 20 : 0) + loc * 5;
-    if (score > bestScore) {
-      bestScore = score;
-      best = key;
+  const locationWords = (t.location ?? "").toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length > 2 || /^\d+$/.test(w));
+  // Games with a team per difficulty: only the one being played
+  const pool = Object.entries(trainers).filter(([, x]) =>
+    !difficulty || !info.teamsPerDifficulty || !x.difficulty || x.difficulty === "all" || x.difficulty === difficulty.toLowerCase());
+  /** How much of the team a party has. NuzDiary often leaves forms out, so another form counts almost as much. */
+  const overlapWith = (party: string[]) =>
+    wanted.reduce((n, s) => n + (party.includes(s) ? 1 : party.some((p) => species[p]?.dexNum === species[s].dexNum) ? 0.9 : 0), 0);
+  const bestOf = (candidates: typeof pool) => {
+    let best: { key: string; score: number; overlap: number; size: number; samePlace: boolean } | undefined;
+    for (const [key, x] of candidates) {
+      const party = x.party.map((m) => m.species);
+      const overlap = overlapWith(party);
+      const extra = Math.max(0, party.length - wanted.length); // fewer unexplained Pokémon is better
+      const where = (x.location ?? key).toLowerCase().split(/[^a-z0-9]+/);
+      const found = locationWords.filter((w) => where.includes(w));
+      const score = overlap * 100 - (wanted.length ? extra : 0) + (t.double !== undefined && !!x.double === t.double ? 20 : 0) + found.length * 5;
+      if (!best || score > best.score) best = { key, score, overlap, size: party.length, samePlace: found.some((w) => !PLACE_WORDS.has(w)) };
     }
-  }
-  return best;
+    return best;
+  };
+  const name = trainerName(t.name);
+  const named = bestOf(pool.filter(([, x]) => plain(x.name) === name || trainerName(x.name) === name || (t.kind === "rival" && x.class === "Rival")));
+  // Half of either team is enough (a rival is sent with every starter's Pokémon until yours is known), or the same
+  // place: NuzDiary's team can be from another version of the hack
+  if (!wanted.length || (named && (named.overlap >= Math.min(wanted.length, named.size) / 2 || named.samePlace))) return named?.key;
+  const other = bestOf(pool); // a lone Pokémon in common isn't enough to tell
+  if (other && other.overlap >= 1.8 && other.overlap >= 0.6 * Math.max(wanted.length, other.size)) return other.key;
+  // Without a team per difficulty (Inclement), the name alone is still the best guess
+  return info.teamsPerDifficulty ? undefined : named?.key;
 }
