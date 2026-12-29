@@ -55,6 +55,8 @@ export interface Battler {
   /** Took damage and switched in this turn (Stakeout: isFirstTurn == 2). */
   justSwitchedIn?: boolean;
   focusEnergy?: boolean; // STATUS2_FOCUS_ENERGY
+  /** Gym badges of the player (Gen 3 badge boosts); only on the player's own Pokémon, and only games that read it. */
+  badges?: number;
   laserFocus?: boolean; // STATUS3_LASER_FOCUS
   leechSeeded?: boolean; // STATUS3_LEECHSEED (end-of-turn damage only)
   /** HP its Leech Seed drains from a seeded foe each turn (1/8 of the foe's max HP); liquidOoze: the foe hurts it instead. */

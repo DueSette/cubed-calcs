@@ -8,6 +8,7 @@ import "./styles.css";
 const entry = pickGame();
 installGame((await entry.load()).default);
 document.title = `${entry.name} · Cubed Calcs`;
+document.documentElement.dataset.game = entry.id;
 const { default: App } = await import("./App.tsx");
 
 createRoot(document.getElementById("root")!).render(

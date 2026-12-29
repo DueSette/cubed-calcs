@@ -283,6 +283,8 @@ export interface Setup {
   party?: string[];
   /** Set when it came from your saved Pokémon: build edits save back to that entry. */
   boxId?: string;
+  /** The player's gym badges (games with badge boosts); set by mine() on your own Pokémon only. */
+  badges?: number;
 }
 
 /** The build without battle state, as saved in the box. */
@@ -360,6 +362,7 @@ function toBattler(s: Setup): Battler {
     rooted: s.ingrain,
     aquaRing: s.aquaRing,
     cursed: s.cursed,
+    badges: s.badges,
   };
 }
 
@@ -437,10 +440,12 @@ export default function App() {
     return d && info.difficulties.includes(d) ? d : info.defaultDifficulty;
   });
   const [trainerEvs, setTrainerEvs] = useState(() => localStorage.getItem(SETTINGS_KEY + "trainerEvs") !== "off");
+  const [badges, setBadges] = useState(() => clamp(Number(localStorage.getItem(SETTINGS_KEY + "badges")) || 0, 0, 8));
   useEffect(() => {
     localStorage.setItem(SETTINGS_KEY + "difficulty", difficulty);
     localStorage.setItem(SETTINGS_KEY + "trainerEvs", trainerEvs ? "on" : "off");
-  }, [difficulty, trainerEvs]);
+    if (info.badgeBoosts) localStorage.setItem(SETTINGS_KEY + "badges", String(badges));
+  }, [difficulty, trainerEvs, badges]);
   /** A new difficulty sets the EV switch (Inclement leaves trainers' EVs out on Normal). The same difficulty again
    *  (every NuzDiary link or save import repeats it) keeps what you chose. */
   setCurrentDifficulty(difficulty);
@@ -578,11 +583,14 @@ export default function App() {
   const eMon = enemy.slots[eSel];
   // Leech Seed: the seeded Pokémon feeds the one facing it (in doubles we assume the selected one seeded it).
   // "Trainer EVs off" (Normal difficulty) leaves EVs out on both sides: your Pokémon are calculated without theirs too.
-  const mine = (x: Setup): Setup => (trainerEvs ? x : { ...x, evs: EV0 });
-  const pBattler = useMemo(() => ({ ...toBattler(mine(pMon)), leechFrom: seedFrom(eMon) }), [pMon, eMon, trainerEvs]); // eslint-disable-line react-hooks/exhaustive-deps
-  const eBattler = useMemo(() => ({ ...toBattler(eMon), leechFrom: seedFrom(mine(pMon)) }), [pMon, eMon, trainerEvs]); // eslint-disable-line react-hooks/exhaustive-deps
+  const mine = (x: Setup): Setup => {
+    const s = trainerEvs ? x : { ...x, evs: EV0 };
+    return info.badgeBoosts ? { ...s, badges } : s;
+  };
+  const pBattler = useMemo(() => ({ ...toBattler(mine(pMon)), leechFrom: seedFrom(eMon) }), [pMon, eMon, trainerEvs, badges]); // eslint-disable-line react-hooks/exhaustive-deps
+  const eBattler = useMemo(() => ({ ...toBattler(eMon), leechFrom: seedFrom(mine(pMon)) }), [pMon, eMon, trainerEvs, badges]); // eslint-disable-line react-hooks/exhaustive-deps
   // In doubles the other slot of each side is the partner (Friend Guard, Battery, Helping Hand-style boosts...).
-  const pAlly = useMemo(() => (doubles ? toBattler(mine(player.slots[1 - pSel])) : undefined), [doubles, player.slots, pSel, trainerEvs]); // eslint-disable-line react-hooks/exhaustive-deps
+  const pAlly = useMemo(() => (doubles ? toBattler(mine(player.slots[1 - pSel])) : undefined), [doubles, player.slots, pSel, trainerEvs, badges]); // eslint-disable-line react-hooks/exhaustive-deps
   const eAlly = useMemo(() => (doubles ? toBattler(enemy.slots[1 - eSel]) : undefined), [doubles, enemy.slots, eSel]);
 
   const playerBattle: Battle = { field, attacker: pBattler, defender: eBattler, attackerSide: player.side, defenderSide: enemy.side, attackerAlly: pAlly, defenderAlly: eAlly };
@@ -606,7 +614,7 @@ export default function App() {
       byId[e.id] = { pct: worst.pct, move: worst.move, species: s.species, level: s.level };
     }
     return { against: eMon.species, byId };
-  }, [box, eMon, eBattler, field, enemy.side, player.side, playerLevel, trainerEvs]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [box, eMon, eBattler, field, enemy.side, player.side, playerLevel, trainerEvs, badges]); // eslint-disable-line react-hooks/exhaustive-deps
   const resultsOf = (battle: Battle, s: Setup) =>
     s.moves.map((m, i) => (m ? calculateDamage(battle, m, { ...ctxOf(s), isCrit: !!s.crits?.[i], hitCount: s.hitCounts?.[i] ?? undefined }) : null));
   // The other damage for situational moves; `likely` when the turn order shown makes it happen (same priority).
@@ -913,7 +921,7 @@ export default function App() {
             playerSide={player.side} enemySide={enemy.side}
             onPlayerSide={(side) => setPlayer((st) => ({ ...st, side }))} onEnemySide={(side) => setEnemy((st) => ({ ...st, side }))} />
           {enemyTrainer ? (
-            <AiPanel trainer={enemyTrainer.trainer} doubles={doubles} onSendIn={sendIn} debugRef={aiDebug}
+            <AiPanel trainer={enemyTrainer.trainer} doubles={doubles} badges={info.badgeBoosts ? badges : undefined} onSendIn={sendIn} debugRef={aiDebug}
               trainerB={doubles ? enemyTrainer.partner : undefined} partnerStart={enemyTrainer.split}
               enemyParty={enemyTrainer.party} enemyActive={enemyTrainer.active} enemyFainted={enemyTrainer.fainted ?? []}
               enemyOnField={enemy.slots} aiSlot={eSel} onAiSlot={(i) => setEnemy((st) => ({ ...st, sel: i }))}
@@ -949,7 +957,7 @@ export default function App() {
             canFaint={enemyTrainer?.trainer === trainerKey} fainted={enemyTrainer?.trainer === trainerKey ? enemyTrainer.fainted ?? [] : []}
             onToggleFainted={toggleFainted} difficulty={difficulty} setDifficulty={setDifficulty}
             trainerEvs={trainerEvs} setTrainerEvs={setTrainerEvs}
-            playerLevel={playerLevel} setPlayerLevel={setPlayerLevel} trainer={trainerKey} setTrainer={setTrainerKey}
+            playerLevel={playerLevel} setPlayerLevel={setPlayerLevel} badges={badges} setBadges={setBadges} trainer={trainerKey} setTrainer={setTrainerKey}
             starter={starter} />} />
       </div>
       <Footer />
@@ -1447,7 +1455,7 @@ function AllyLoader({ ally, rival, onPick, onSendIn, onToggleFainted }: {
   );
 }
 
-function TrainerLoader({ onLoad, doubles, partner, split, setPartner, active, fainted, canFaint, onToggleFainted, difficulty, setDifficulty, trainerEvs, setTrainerEvs, playerLevel, setPlayerLevel, trainer, setTrainer, starter }: {
+function TrainerLoader({ onLoad, doubles, partner, split, setPartner, active, fainted, canFaint, onToggleFainted, difficulty, setDifficulty, trainerEvs, setTrainerEvs, playerLevel, setPlayerLevel, badges, setBadges, trainer, setTrainer, starter }: {
   onLoad: (trainer: string, party: Setup[], index: number, isDouble: boolean) => void;
   doubles: boolean;
   /** Two-trainer battle partner (loaded trainer only), and where its Pokémon start in the party. */
@@ -1466,6 +1474,8 @@ function TrainerLoader({ onLoad, doubles, partner, split, setPartner, active, fa
   setTrainerEvs: (v: boolean) => void;
   playerLevel: number;
   setPlayerLevel: (n: number) => void;
+  badges: number;
+  setBadges: (n: number) => void;
   trainer: string;
   setTrainer: (k: string) => void;
   /** Your starter, from your box. */
@@ -1492,11 +1502,18 @@ function TrainerLoader({ onLoad, doubles, partner, split, setPartner, active, fa
         <label className="inline" title="Trainers' levels scale from this. It follows the highest level in your planning area; you can also type it.">Level cap
           <input type="number" min={1} max={100} value={playerLevel} onChange={(e) => setPlayerLevel(clamp(+e.target.value, 1, 100))} />
         </label>
-        <label className="inline">Difficulty
-          <select value={difficulty} onChange={(e) => setDifficulty(e.target.value)}>
-            {info.difficulties.map((v) => <option key={v}>{v}</option>)}
-          </select>
-        </label>
+        {info.badgeBoosts && (
+          <label className="inline" title="Gym badges you have. In Gen 3 they raise your Pokémon's stats by 10% in trainer battles: badge 1 Attack, 3 Speed, 5 Defense, 7 Sp. Atk and Sp. Def. The AI counts them too.">Badges
+            <input type="number" min={0} max={8} value={badges} onChange={(e) => setBadges(clamp(+e.target.value, 0, 8))} />
+          </label>
+        )}
+        {info.difficulties.length > 1 && (
+          <label className="inline">Difficulty
+            <select value={difficulty} onChange={(e) => setDifficulty(e.target.value)}>
+              {info.difficulties.map((v) => <option key={v}>{v}</option>)}
+            </select>
+          </label>
+        )}
         <span title={`EVs for everyone: trainers' preset spreads and your Pokémon's EVs.${info.id === "inclement" ? " Inclement leaves them out on Normal difficulty." : ""}`}>
           <Toggle label={trainerEvs ? "EVs on" : "EVs off"} value={trainerEvs} onChange={setTrainerEvs} />
         </span>

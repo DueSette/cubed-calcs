@@ -11,6 +11,8 @@
   --mine: #4ea3ff;
   --foe: #ff6b6b;
   --good: #4fd18b;
+  --glow-1: #2a2050;
+  --glow-2: #1d3050;
   --t-normal: #a8a77a; --t-fire: #ee8130; --t-water: #6390f0; --t-electric: #f7d02c; --t-grass: #7ac74c;
   --t-ice: #96d9d6; --t-fighting: #c22e28; --t-poison: #a33ea1; --t-ground: #e2bf65; --t-flying: #a98ff3;
   --t-psychic: #f95587; --t-bug: #a6b91a; --t-rock: #b6a136; --t-ghost: #735797; --t-dragon: #6f35fc;
@@ -20,6 +22,56 @@
   color-scheme: dark;
   color: var(--text);
   background: var(--bg);
+}
+/* Each game's hues (main.tsx sets data-game): only the surfaces and the accent change; colours with a meaning
+   (your side, the foe, types, Mega) stay the same in every game. */
+:root[data-game="inclement"] {
+  --glow-1: #163f2c;
+  --glow-2: #183a37;
+  --bg: #111915;
+  --panel: #1d2923;
+  --panel-2: #17211c;
+  --border: #33493d;
+  --input: #131c17;
+  --muted: #94ab9e;
+  --accent: #5ed39b;
+  --accent-bg: #22513d;
+}
+:root[data-game="unbound"] {
+  --glow-1: #33205a;
+  --glow-2: #261d4a;
+  --bg: #16131e;
+  --panel: #251f33;
+  --panel-2: #1d1829;
+  --border: #423758;
+  --input: #191522;
+  --muted: #a69dbb;
+  --accent: #b18cff;
+  --accent-bg: #46336f;
+}
+:root[data-game="emeraldkaizo"] {
+  --glow-1: #3a2c10;
+  --glow-2: #142f2a;
+  --bg: #16140f;
+  --panel: #27231a;
+  --panel-2: #1e1b14;
+  --border: #4a4230;
+  --input: #18160f;
+  --muted: #ada58f;
+  --accent: #e0b044;
+  --accent-bg: #5a4518;
+}
+:root[data-game="radicalred"] {
+  --glow-1: #4a1720;
+  --glow-2: #3a1626;
+  --bg: #1a1113;
+  --panel: #2c1c20;
+  --panel-2: #231619;
+  --border: #4f3137;
+  --input: #1c1215;
+  --muted: #b39a9e;
+  --accent: #ef5f73;
+  --accent-bg: #63232f;
 }
 body {
   margin: 0;
@@ -533,12 +585,12 @@ textarea.import {
 
 /* ---------- Colour ---------- */
 body {
-  background: radial-gradient(1200px 500px at 10% -10%, #2a2050 0%, transparent 60%),
-    radial-gradient(1000px 500px at 100% 0%, #1d3050 0%, transparent 55%), var(--bg);
+  background: radial-gradient(1200px 500px at 10% -10%, var(--glow-1) 0%, transparent 60%),
+    radial-gradient(1000px 500px at 100% 0%, var(--glow-2) 0%, transparent 55%), var(--bg);
   background-attachment: fixed;
 }
 .topbar h1 {
-  background: linear-gradient(90deg, var(--accent), var(--mine));
+  background: linear-gradient(90deg, var(--accent), color-mix(in srgb, var(--accent) 50%, #fff));
   -webkit-background-clip: text;
   background-clip: text;
   color: transparent;
@@ -569,7 +621,7 @@ body {
 }
 .main-result {
   border-left: 4px solid var(--accent);
-  background: linear-gradient(90deg, rgba(155, 140, 255, 0.12), var(--panel) 60%);
+  background: linear-gradient(90deg, color-mix(in srgb, var(--accent) 12%, transparent), var(--panel) 60%);
 }
 .main-line b { color: #fff; }
 .stats .stat { color: #fff; }
@@ -1015,7 +1067,7 @@ tr.nat-down th { color: var(--foe); }
   color: inherit;
 }
 .game-switcher .brand {
-  background: linear-gradient(90deg, var(--accent), var(--mine));
+  background: linear-gradient(90deg, var(--accent), color-mix(in srgb, var(--accent) 50%, #fff));
   -webkit-background-clip: text;
   background-clip: text;
   color: transparent;

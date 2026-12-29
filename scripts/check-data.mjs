@@ -17,3 +17,7 @@ if (!existsSync("data-source/generated/radicalred/meta.json")) {
   console.error("Missing data-source/generated/radicalred/meta.json.\nRun: sh scripts/download-radicalred.sh && npm run data:radicalred");
   process.exit(1);
 }
+if (!existsSync("data-source/generated/emeraldkaizo/meta.json") || !existsSync("data-source/generated/emeraldkaizo-ai/scripts.json")) {
+  console.error("Missing data-source/generated/emeraldkaizo/meta.json.\nRun: sh scripts/download-emeraldkaizo.sh && npm run data:emeraldkaizo");
+  process.exit(1);
+}

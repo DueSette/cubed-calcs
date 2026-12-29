@@ -68,6 +68,8 @@ export interface Scenario {
   battleTurn?: number;
   /** The difficulty picked on the page, lower case (Unbound: the AI's level for trainers shared by all difficulties). */
   difficulty?: string;
+  /** The player's gym badges, for games with Gen 3 badge boosts. */
+  badges?: number;
 }
 
 const STAGE_KEYS = ["atk", "def", "spe", "spa", "spd", "acc", "eva"] as const; // statStages[1..7]

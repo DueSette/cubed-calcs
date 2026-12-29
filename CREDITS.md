@@ -55,6 +55,20 @@ on your machine (`scripts/download-unbound.sh`, `npm run data:unbound`) into the
   against the game's ROM. The data is downloaded and built on your machine (`scripts/download-radicalred.sh`,
   `npm run data:radicalred`) into the git-ignored `data-source/`.
 
+## Pokémon Emerald Kaizo
+
+- **Pokémon Emerald Kaizo** by **SinisterHoodedFigure**:
+  <https://www.pokecommunity.com/threads/pokemon-emerald-kaizo.395830/>.
+- Its data, battle code and AI scripts come from **Pokemon-Emerald-Kaizo**, Emerald Kaizo 1.1 rebuilt on pret's
+  pokeemerald decompilation by **Anastarawneh** (with CreamElDudJafar, CyanSixFour and others):
+  <https://github.com/CreamElDudJafar/Pokemon-Emerald-Kaizo> (commit `967905d`), and **pret**'s
+  <https://github.com/pret/pokeemerald>.
+
+That repository has no licence, so, as for Inclement, this project copies no files and no code from it: the Gen 3
+damage formula and the AI script interpreter are our own code following the rules read from that source, and the data
+is extracted on your machine (`scripts/download-emeraldkaizo.sh`, `npm run data:emeraldkaizo`) into the git-ignored
+`data-source/`.
+
 ## Code
 
 - This project's code: MIT licence, see [LICENSE](LICENSE).

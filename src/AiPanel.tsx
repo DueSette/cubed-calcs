@@ -28,6 +28,8 @@ export interface AiPanelProps {
   onSendIn?: (partyIndex: number, outFainted: boolean) => void;
   /** Two-trainer battle: the partner (slot B's trainer) and where its Pokémon start in enemyParty. */
   trainerB?: string;
+  /** The player's gym badges, for games with Gen 3 badge boosts. */
+  badges?: number;
   partnerStart?: number;
   /** Filled with the AI's exact input and last answer, for the debug string. */
   debugRef?: { current: unknown };
@@ -155,6 +157,7 @@ export function AiPanel(props: AiPanelProps) {
     for (let slot = 0; slot < nSlots; slot++) disabled[slot * 2 + 1] = dis(props.enemyOnField[slot]);
     const sc: Scenario = {
       difficulty: currentDifficulty.toLowerCase(),
+      badges: props.badges,
       doubles: props.doubles,
       player: props.ally && props.doubles
         ? (() => {

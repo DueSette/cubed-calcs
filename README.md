@@ -1,7 +1,7 @@
 # Cubed Calcs
 
 Damage and AI calculators for ROM hacks, as a static site. Pick the game from the title at the top of the page
-(or open `?game=unbound`, `?game=radicalred`). Each game has its own data, damage engine and AI, behind the shared UI
+(or open `?game=unbound`, `?game=radicalred`, `?game=emeraldkaizo`). Each game has its own data, damage engine and AI, behind the shared UI
 (`src/game.ts`, `src/games/`):
 
 - **Inclement Emerald** (v1.13): everything below.
@@ -11,6 +11,8 @@ Damage and AI calculators for ROM hacks, as a static site. Pick the game from th
 - **Pokémon Radical Red** (4.1): the same CFRU engine and AI as Unbound, with Radical Red's changes, on data and
   teams from rr-calc (MIT). Run `sh scripts/download-radicalred.sh` and `npm run data:radicalred` (after the Unbound
   data) once before `npm run dev`.
+- **Emerald Kaizo** (1.1): vanilla Emerald's Gen 3 damage formula and script AI with EK's data, from the EK decomp. Run
+  `sh scripts/download-emeraldkaizo.sh` and `npm run data:emeraldkaizo` once before `npm run dev`.
 
 ## Inclement Emerald
 

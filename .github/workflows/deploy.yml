@@ -26,6 +26,8 @@ jobs:
       - run: npm run data:unbound
       - run: sh scripts/download-radicalred.sh
       - run: npm run data:radicalred
+      - run: sh scripts/download-emeraldkaizo.sh
+      - run: npm run data:emeraldkaizo
       - run: npm test
       - run: npm run build
       - uses: actions/upload-pages-artifact@v3

@@ -58,6 +58,8 @@ export interface GameInfo {
   /** The AI reads your Pokémon's real moves, ability and item (CFRU's REALLY_SMART_AI): what it has "seen" only
    *  matters where the game still checks its records (moves you used; a resist berry below the top difficulty). */
   aiSeesSets?: boolean;
+  /** Gen 3 badge boosts: badges 1, 3, 5 and 7 raise the player's Attack, Speed, Defense and Sp. Atk/Sp. Def by 10%. */
+  badgeBoosts?: boolean;
   /** Footer credits: the game and where its rules and data come from. */
   credits: { title: string; by: string; links: [label: string, url: string][]; note?: string }[];
 }
