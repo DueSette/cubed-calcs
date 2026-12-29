@@ -1,22 +1,25 @@
-// Platinum Kaizo's rules for what the move boxes show next to the damage: vanilla Platinum's (pret's pokeplatinum), with
-// the hack's battle effect ids and its rewritten effect scripts (Deriohig/kaizo-battle-planner, docs/ai-changes.md).
-// Our own code: the rules are the game's, the code is not copied.
-// - priority: the move's own (the hack's data; Gen 4 has no Prankster, Gale Wings or Triage);
+// The Gen 4 rules for what the move boxes show next to the damage: vanilla Platinum's (pret's pokeplatinum), with the
+// installed game's battle effect ids (src/games/gen4/data.ts) and, in Platinum Kaizo, its rewritten effect scripts
+// (Deriohig/kaizo-battle-planner, docs/ai-changes.md). Renegade Platinum runs vanilla's scripts. Our own code: the
+// rules are the game's, the code is not copied.
+// - priority: the move's own (the data; Gen 4 has no Prankster, Gale Wings or Triage);
 // - drain: effects 3 and 8 (Absorb & co., Dream Eater; the hack's Heart Swap has effect 3): half the HP dealt, at least
 //   1, Big Root ×1.3; Liquid Ooze turns it into damage;
-// - recoil, by the hack's effect id: 48 a half (the hack rewrote its script: Hyper Beam, Giga Impact, Draco Meteor,
-//   Outrage, Superpower, Hydro Cannon), 182 a quarter (rewritten too: Take Down, Close Combat, Brave Bird), 198 / 253 / 262
-//   a third, 269 a half (Head Smash), each at least 1; Rock Head and Magic Guard stop it. Struggle: a quarter of the max
+// - recoil, by effect id: in Platinum Kaizo 48 a half (the hack rewrote its script: Hyper Beam, Giga Impact, Draco
+//   Meteor, Outrage, Superpower, Hydro Cannon) and 182 a quarter (rewritten too: Take Down, Close Combat, Brave Bird);
+//   in vanilla (Renegade Platinum) 48 a quarter and 182 Superpower's stat drop, no recoil; 198 / 253 / 262 a third, 269
+//   a half (Head Smash), each at least 1; Rock Head and Magic Guard stop it. Struggle: a quarter of the max
 //   HP (Magic Guard stops it, Rock Head doesn't);
 // - Life Orb: a tenth of the max HP after a hit that dealt damage (not with Magic Guard); Shell Bell: an eighth of the HP
 //   dealt (not at full HP);
-// - side effects: by the hack's effect id; `Random() % 100 < chance`, so a 10% effect happens exactly 10% of the time;
+// - side effects: by effect id; `Random() % 100 < chance`, so a 10% effect happens exactly 10% of the time;
 //   Serene Grace doubles it; Shield Dust stops the target's (not the user's own stat changes).
 import type { Battler, Terrain } from "../../engine/battle.ts";
 import type { DamageResult } from "../../engine/damage.ts";
 import type { MoveRules, SelfHp } from "../../game.ts";
 import type { FxKind, MoveFx } from "../../moveEffects.ts";
 import { abilityOf, divide, effectChanceOf, effectOf, H, holdOf, moveNum, moveOf } from "./engine/common.ts";
+import { isPlatinumKaizo } from "../gen4/data.ts";
 
 function movePriority(_b: Battler, move: string, _terrain: Terrain): { priority: number; why?: string } {
   return { priority: moveOf(move)?.priority ?? 0 };
@@ -40,8 +43,9 @@ function drainOf(move: string, r: DamageResult | null, attacker: Battler, defend
   return [sign * heal(r.rolls[0]), sign * heal(r.rolls[r.rolls.length - 1])];
 }
 
-/** Recoil share (1/N of the HP dealt) by the hack's effect id. */
-const RECOIL: Record<number, number> = { 48: 2, 182: 4, 198: 3, 253: 3, 262: 3, 269: 2 };
+/** Recoil share (1/N of the HP dealt) by effect id: Platinum Kaizo's, else vanilla's. */
+const RECOIL_PK: Record<number, number> = { 48: 2, 182: 4, 198: 3, 253: 3, 262: 3, 269: 2 };
+const RECOIL_VANILLA: Record<number, number> = { 48: 4, 198: 3, 253: 3, 262: 3, 269: 2 };
 const MOVE_STRUGGLE = 165;
 
 /** Recoil, then Life Orb or Shell Bell, as the game applies them. */
@@ -61,7 +65,7 @@ function selfHpOf(move: string, r: DamageResult | null, attacker: Battler, defen
       out.push({ label: "recoil", hp: [-q, -q], title: `Struggle: loses a quarter of its max HP (${q} of ${max}); Rock Head doesn't stop it` });
     }
   } else {
-    const share = RECOIL[effectOf(m)] ?? 0;
+    const share = (isPlatinumKaizo() ? RECOIL_PK : RECOIL_VANILLA)[effectOf(m)] ?? 0;
     if (share && ab !== "ROCKHEAD" && !guard) {
       recoil = [divide(lo, share) || 1, divide(hi, share) || 1];
       out.push({ label: "recoil", hp: [-recoil[0], -recoil[1]],
@@ -101,8 +105,9 @@ const S: Record<string, Base> = {
 };
 const stat = (label: string, what: string, self = false, certain = false): Base => ({ kind: "stat", label, self, certain, what });
 
-/** The side effect each damaging battle effect id sets, in the hack (vanilla's meanings, but 141: the hack's Hurricane
- *  confuses; 48 and 182 are the hack's recoil scripts, with no side effect). */
+/** The side effect each damaging battle effect id sets: vanilla's meanings (BY_EFFECT_VANILLA adds 182, Superpower's),
+ *  but in Platinum Kaizo 141 (the hack's Hurricane) confuses, and 48 and 182 are the hack's recoil scripts, with no
+ *  side effect. */
 const BY_EFFECT: Record<number, Base[]> = {
   2: [S.psn], 4: [S.brn], 5: [S.frz], 6: [S.par], 31: [S.flinch],
   36: [{ kind: "tri", label: "BRN/PAR/FRZ", what: "burn, paralyse or freeze the target (one of the three at random)" }],
@@ -127,12 +132,17 @@ const BY_EFFECT: Record<number, Base[]> = {
   273: [S.brn, S.flinch], 274: [S.frz, S.flinch], 275: [S.par, S.flinch],
   276: [stat("SpA▲", "raise the user's Sp. Atk by 1", true)],
 };
+const BY_EFFECT_PK: Record<number, Base[]> = BY_EFFECT;
+const BY_EFFECT_VANILLA: Record<number, Base[]> = {
+  ...Object.fromEntries(Object.entries(BY_EFFECT).filter(([e]) => e !== "141")),
+  182: [stat("Atk▼ Def▼", "lower the user's Attack and Defense by 1", true, true)],
+};
 
 function moveEffects(move: string, attacker: Battler, defender: Battler | null): MoveFx[] {
   const m = moveOf(move);
   if (!m || m.power <= 0) return [];
   const out: MoveFx[] = [];
-  for (const b of BY_EFFECT[effectOf(m)] ?? []) {
+  for (const b of (isPlatinumKaizo() ? BY_EFFECT_PK : BY_EFFECT_VANILLA)[effectOf(m)] ?? []) {
     if (!b.self && defender && abilityOf(defender) === "SHIELDDUST") continue;
     let chance: number | null = null;
     let note = "";

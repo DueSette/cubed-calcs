@@ -25,3 +25,7 @@ if (!existsSync("data-source/generated/platinumkaizo/meta.json") || !existsSync(
   console.error("Missing data-source/generated/platinumkaizo/meta.json.\nRun: sh scripts/download-platinumkaizo.sh && npm run data:platinumkaizo");
   process.exit(1);
 }
+if (!existsSync("data-source/generated/renegadeplatinum/meta.json") || !existsSync("data-source/generated/renegadeplatinum-ai/script.json")) {
+  console.error("Missing data-source/generated/renegadeplatinum/meta.json.\nRun: sh scripts/download-renegadeplatinum.sh && npm run data:renegadeplatinum");
+  process.exit(1);
+}

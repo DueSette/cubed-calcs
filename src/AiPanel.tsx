@@ -228,13 +228,14 @@ export function AiPanel(props: AiPanelProps) {
     RANGE_USER: "itself",
     RANGE_USER_SIDE: "its own side",
     RANGE_RANDOM_OPPONENT: "a random one of yours",
+    RANGE_ALLY: "its partner",
   };
   const choiceText = (c: AiChoice) =>
     c.kind === "move"
       ? `${moveName(c.move)}${props.doubles ? ` → ${SPREAD[moves[c.move]?.target] ?? targetName(c.target)}` : ""}`
       : c.kind === "switch"
         ? `Switch to ${speciesLabel(enemyParty[c.partyIndex]?.species ?? "?")}${c.reason === "all moves bad" ? " (all its moves scored low)" : ""}`
-        : `Use ${c.item.replace("ITEM_", "").replaceAll("_", " ").toLowerCase()}`;
+        : `Use ${game.data.items[c.item]?.name ?? c.item.replace("ITEM_", "").replaceAll("_", " ").toLowerCase()}`;
   const setK = (i: number, k: Partial<Knowledge>) =>
     setKnow((ks) => ks.map((x, j) => (j === i ? { ...x, ...k } : x)) as [Knowledge, Knowledge]);
 

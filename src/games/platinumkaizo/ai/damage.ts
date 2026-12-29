@@ -14,7 +14,7 @@
 // - Gyro Ball reads battleCtx->monSpeedValues, the last speeds a speed comparison wrote (see compareSpeed).
 
 import { modProb } from "../../../ai/rng.ts";
-import { K, SCRIPT, TYPE_MYSTERY, TYPE_NORMAL, itemData, k, moveData, speciesIdOf } from "./data.ts";
+import { K, SCRIPT, TYPE_NORMAL, TYPE_SLOT_9, itemData, k, moveData, speciesIdOf } from "./data.ts";
 import { splitRoll } from "./lazy.ts";
 import { G, LEARNED_MOVES_MAX, div, partnerOf, sideOf, u16, type PartyMon, type Stats6 } from "./state.ts";
 
@@ -319,7 +319,7 @@ export function typeMatchupMultiplier(atk: number, d1: number, d2: number): numb
 function hiddenPowerType(iv: Stats6): number {
   let t = (iv.hp & 1) | ((iv.atk & 1) << 1) | ((iv.def & 1) << 2) | ((iv.spe & 1) << 3) | ((iv.spa & 1) << 4) | ((iv.spd & 1) << 5);
   t = div(t * 15, 63) + 1;
-  if (t >= TYPE_MYSTERY) t++;
+  if (t >= TYPE_SLOT_9) t++; // TYPE_MYSTERY; TYPE_FAIRY in Renegade Platinum (the same number)
   return t;
 }
 /** Weather Ball's type: with no usable weather the C leaves it unassigned; we read that as Normal (the move's own). */

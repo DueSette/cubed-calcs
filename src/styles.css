@@ -61,6 +61,18 @@
   --accent: #9fc3e6;
   --accent-bg: #2c4257;
 }
+:root[data-game="renegadeplatinum"] {
+  --glow-1: #3a1a22;
+  --glow-2: #2e2810;
+  --bg: #131113;
+  --panel: #231d21;
+  --panel-2: #1b171a;
+  --border: #4a3a42;
+  --input: #161214;
+  --muted: #b3a4ab;
+  --accent: #e07a5f;
+  --accent-bg: #4f2a24;
+}
 :root[data-game="emeraldkaizo"] {
   --glow-1: #3a2c10;
   --glow-2: #142f2a;

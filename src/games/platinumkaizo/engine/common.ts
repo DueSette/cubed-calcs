@@ -1,17 +1,18 @@
-// Shared lookups for the Platinum Kaizo engine: vanilla Pokémon Platinum's battle engine (pret's pokeplatinum, which
-// the hack keeps but for four functions none of which touches damage or speed: see the planner's docs/ai-changes.md,
-// "Overlay 16") with Platinum Kaizo's data. Our own code: the rules are the game's, the code is not copied.
+// Shared lookups for the Gen 4 engine: vanilla Pokémon Platinum's battle engine (pret's pokeplatinum, which Platinum
+// Kaizo keeps but for four functions none of which touches damage or speed: see the planner's docs/ai-changes.md,
+// "Overlay 16") with the installed game's data: Platinum Kaizo's or Renegade Platinum's (src/games/gen4/data.ts). Our
+// own code: the rules are the game's, the code is not copied.
 //
-// Every piece of game data this engine reads comes through this module (from src/data/platinumkaizo.ts), so the data
-// source can be rewired here. The engine keys its rules on numbers wherever the game does (a move's battle effect id,
+// Every piece of game data this engine reads comes through this module (from src/games/gen4/data.ts). The engine keys its rules on numbers wherever the game does (a move's battle effect id,
 // its move id, an item's hold effect and parameter, a species' national dex number), so it doesn't depend on how the
 // data spells its constant names; abilities are compared by name with the underscores dropped (ABILITY_SOLID_ROCK and
 // ABILITY_SOLIDROCK read the same).
 //
-// The type chart and the hack's held-item numbers are adapted from Deriohig/kaizo-battle-planner's
-// src/calc/gen4Damage.ts (MIT, © its authors), which read the item data from the hack's ROM.
+// Platinum Kaizo's held-item numbers are adapted from Deriohig/kaizo-battle-planner's src/calc/gen4Damage.ts (MIT, ©
+// its authors), which read the item data from the hack's ROM. The type chart is the installed game's own
+// (sTypeMatchupMultipliers, in the AI script data).
 
-import { items, meta, moves, species, type PlatinumMove } from "../../../data/platinumkaizo.ts";
+import { aiScript, isPlatinumKaizo, items, meta, moves, species, type PlatinumMove } from "../../gen4/data.ts";
 import type { Item, Species } from "../../../data/types.ts";
 import type { Battler, Field } from "../../../engine/battle.ts";
 
@@ -46,7 +47,7 @@ export type PkMove = PlatinumMove;
 export const moveOf = (id: string): PkMove | undefined => moves[id];
 export const speciesOf = (id: string): Species | undefined => species[id];
 export const itemOf = (id: string | null | undefined): Item | undefined => (id ? items[id] : undefined);
-export const natureStats = (): Record<string, number[]> => (meta as { natureStats: Record<string, number[]> }).natureStats;
+export const natureStats = (): Record<string, number[]> => meta.natureStats;
 
 /** The move's battle effect id in the hack (the data's `effect`, a number; a numeric string is read too). */
 export function effectOf(m: PkMove): number {
@@ -76,11 +77,12 @@ export function rangeOf(m: PkMove): "adjacentOpponents" | "allAdjacent" | "other
 
 // ---------- Types ----------
 
-/** The Gen 4 types in their game order (TYPE_NORMAL = 0 ... TYPE_DARK = 17); 9 is TYPE_MYSTERY ("???"). */
-export const TYPES = [
+/** The Gen 4 types in their game order (TYPE_NORMAL = 0 ... TYPE_DARK = 17), from the data's meta.types: 9 is
+ *  TYPE_MYSTERY ("???", "Mystery") in Platinum Kaizo, TYPE_FAIRY in Renegade Platinum. */
+export const TYPES: readonly string[] = meta.types?.length ? meta.types : [
   "Normal", "Fighting", "Flying", "Poison", "Ground", "Rock", "Bug", "Ghost", "Steel",
   "Mystery", "Fire", "Water", "Grass", "Electric", "Psychic", "Ice", "Dragon", "Dark",
-] as const;
+];
 /** A type name as the engine spells it ("FIRE", "fire", "Fire" → "Fire"; "???" → "Mystery"). */
 export function typeName(t: string | undefined): string {
   if (!t) return "Normal";
@@ -88,31 +90,14 @@ export function typeName(t: string | undefined): string {
   const s = t.replace(/^TYPE_/, "");
   return s.charAt(0).toUpperCase() + s.slice(1).toLowerCase();
 }
-export const typeNum = (t: string): number => TYPES.indexOf(typeName(t) as (typeof TYPES)[number]);
+export const typeNum = (t: string): number => TYPES.indexOf(typeName(t));
 
-/** sTypeMatchupMultipliers (battle_lib.c), in its row order: [attacking, defending, multiplier ×10]. The rows after
- *  the 0xFE marker (Normal / Fighting → Ghost) are skipped with Foresight or Scrappy. Adapted from the planner's
- *  gen4Damage.ts `CHART`. */
-const CHART_NUM: [number, number, number][] = [
-  [0, 5, 5], [0, 8, 5], [10, 10, 5], [10, 11, 5], [10, 12, 20], [10, 15, 20], [10, 6, 20], [10, 5, 5],
-  [10, 16, 5], [10, 8, 20], [11, 10, 20], [11, 11, 5], [11, 12, 5], [11, 4, 20], [11, 5, 20], [11, 16, 5],
-  [13, 11, 20], [13, 13, 5], [13, 12, 5], [13, 4, 0], [13, 2, 20], [13, 16, 5], [12, 10, 5], [12, 11, 20],
-  [12, 12, 5], [12, 3, 5], [12, 4, 20], [12, 2, 5], [12, 6, 5], [12, 5, 20], [12, 16, 5], [12, 8, 5],
-  [15, 11, 5], [15, 12, 20], [15, 15, 5], [15, 4, 20], [15, 2, 20], [15, 16, 20], [15, 8, 5], [15, 10, 5],
-  [1, 0, 20], [1, 15, 20], [1, 3, 5], [1, 2, 5], [1, 14, 5], [1, 6, 5], [1, 5, 20], [1, 17, 20],
-  [1, 8, 20], [3, 12, 20], [3, 3, 5], [3, 4, 5], [3, 5, 5], [3, 7, 5], [3, 8, 0], [4, 10, 20],
-  [4, 13, 20], [4, 12, 5], [4, 3, 20], [4, 2, 0], [4, 6, 5], [4, 5, 20], [4, 8, 20], [2, 13, 5],
-  [2, 12, 20], [2, 1, 20], [2, 6, 20], [2, 5, 5], [2, 8, 5], [14, 1, 20], [14, 3, 20], [14, 14, 5],
-  [14, 17, 0], [14, 8, 5], [6, 10, 5], [6, 12, 20], [6, 1, 5], [6, 3, 5], [6, 2, 5], [6, 14, 20],
-  [6, 7, 5], [6, 17, 20], [6, 8, 5], [5, 10, 20], [5, 15, 20], [5, 1, 5], [5, 4, 5], [5, 2, 20],
-  [5, 6, 20], [5, 8, 5], [7, 0, 0], [7, 14, 20], [7, 17, 5], [7, 8, 5], [7, 7, 20], [16, 16, 20],
-  [16, 8, 5], [17, 1, 5], [17, 14, 20], [17, 7, 20], [17, 17, 5], [17, 8, 5], [8, 10, 5], [8, 11, 5],
-  [8, 13, 5], [8, 15, 20], [8, 5, 20], [8, 8, 5],
-  [0xfe, 0xfe, 0],
-  [0, 7, 0], [1, 7, 0],
-];
-export const TYPE_TABLE: [string, string, number][] = CHART_NUM.map(([a, d, m]) =>
-  a === 0xfe ? ["Foresight", "Foresight", 0] : [TYPES[a], TYPES[d], m]);
+/** sTypeMatchupMultipliers (battle_lib.c), in its row order: [attacking, defending, multiplier ×10], from the installed
+ *  AI script data (scripts/lib/gen4-ai-script.mjs). The rows after the 0xFE marker (Normal / Fighting → Ghost) are
+ *  skipped with Foresight or Scrappy; the 0xFF end marker is dropped. */
+export const TYPE_TABLE: [string, string, number][] = aiScript.typeChart
+  .filter(([a]) => a !== 0xff)
+  .map(([a, d, m]) => (a === 0xfe ? ["Foresight", "Foresight", 0] : [TYPES[a], TYPES[d], m]));
 
 /** A battler's two type slots (a single-typed Pokémon has the same type twice). */
 export function typesOf(b: Battler): [string, string] {
@@ -170,9 +155,10 @@ export const RESIST_BERRY: Record<number, string> = {
   27: "Flying", 28: "Psychic", 29: "Bug", 30: "Rock", 31: "Ghost", 32: "Dragon", 33: "Dark", 34: "Steel",
 };
 
-/** The held items whose hold effect the engine reads, by Gen 4 item number: [hold effect, parameter]. The hack's
+/** The held items whose hold effect the engine reads, by Gen 4 item number: [hold effect, parameter]. Platinum Kaizo's
  *  values where the planner read them from the ROM (gen4Damage.ts `ITEMS`, docs/engine-model.md: the Plates' 50 where
- *  vanilla has 20, King's Rock 11...), vanilla Platinum's elsewhere. */
+ *  vanilla has 20, King's Rock 11...), vanilla Platinum's elsewhere. Renegade Platinum's item data is vanilla's (the
+ *  decomp's res/items): its Plates have 20. */
 const ITEM_HOLD: Record<number, [number, number]> = {
   112: [2, 20], 135: [3, 20], 136: [4, 20], // Griseous, Adamant, Lustrous Orb
   215: [50, 0], 217: [52, 20], 220: [55, 0], 225: [60, 0], 226: [61, 0], 227: [62, 0], 230: [65, 10],
@@ -188,7 +174,7 @@ const ITEM_HOLD: Record<number, [number, number]> = {
   318: [74, 20],
 };
 for (let i = 0; i < 17; i++) ITEM_HOLD[184 + i] = [19 + i, 0]; // Occa ... Chilan
-for (let i = 0; i < 16; i++) ITEM_HOLD[298 + i] = [126 + i, 50]; // the Plates: 50 in the hack (vanilla 20)
+for (let i = 0; i < 16; i++) ITEM_HOLD[298 + i] = [126 + i, isPlatinumKaizo() ? 50 : 20]; // the Plates: 50 in Platinum Kaizo
 
 /** Gen 4 item numbers by name (generated/items.txt), for the items above, when the data doesn't give the number. */
 const ITEM_NUMBERS: Record<string, number> = {

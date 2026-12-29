@@ -1,10 +1,12 @@
-// Platinum Kaizo's damage formula: vanilla Pokémon Platinum's (pret's pokeplatinum battle_lib.c: BattleSystem_CalcMoveDamage,
+// The Gen 4 damage formula, for Platinum Kaizo and Renegade Platinum (src/games/gen4/data.ts): vanilla Pokémon Platinum's (pret's pokeplatinum battle_lib.c: BattleSystem_CalcMoveDamage,
 // BattleSystem_CalcDamageVariance, BattleSystem_ApplyTypeChart, BattleSystem_CalcCriticalMulti, the speed comparison),
 // with the hack's data. The hack's overlay 16 (the battle code) differs from vanilla in four functions only (obedience,
 // Hurricane's accuracy, the map weathers that start Gravity / sun / Trick Room), none of them in the damage or speed
 // code (Deriohig/kaizo-battle-planner, docs/ai-changes.md "Overlay 16"). What the hack does change is data: moves with
 // new battle effect ids (the engine reads the hack's ids, as the game does) and five rewritten effect scripts (48, 88,
-// 104, 141, 182), plus the Plates' item parameter (50, so ×1.5).
+// 104, 141, 182), plus the Plates' item parameter (50, so ×1.5). Renegade Platinum runs vanilla's effect scripts on
+// its ROM's move data (effect 88 is Psywave there) and adds the Fairy type in ???'s slot (the type chart and type list
+// come from the installed data).
 // Our own code. The order and truncations were checked against pokeplatinum (read, not copied) and follow the planner's
 // src/calc/gen4Damage.ts and docs/engine-model.md "Damage order" (MIT); PKCalc's calc/src/mechanics/gen4.ts (MIT) for
 // the hack's move quirks.
@@ -32,6 +34,7 @@
 
 import type { Battle, Battler, Field, MoveContext } from "../../../engine/battle.ts";
 import type { DamageResult } from "../../../engine/damage.ts";
+import { isPlatinumKaizo } from "../../gen4/data.ts";
 import {
   abilityOf, applyStage, categoryOf, clampStage, div, divide, effectOf, flingPowerOf, fogOf, H, hasAbility, holdOf,
   ignorable, isOfType, isPlate, itemOf, moveNum, moveOf, present, rangeOf, rawHoldOf, RESIST_BERRY,
@@ -45,7 +48,7 @@ export type { DamageResult };
 export const E = {
   HIT: 0, RECOVER_HALF_DAMAGE: 3, EXPLOSION: 7, DREAM_EATER: 8, BIDE: 26, MULTI_HIT: 29, OHKO: 38,
   RAZOR_WIND: 39, SUPER_FANG: 40, DRAGON_RAGE: 41, HIGH_CRITICAL: 43, HIT_TWICE: 44, CRASH: 45, RECOIL_HALF_HACK: 48,
-  SKY_ATTACK: 75, TWINEEDLE: 77, LEVEL_DAMAGE: 87, TRIPLE_HACK: 88, COUNTER: 89, SNORE: 92, FLAIL: 99, FALSE_SWIPE: 101,
+  SKY_ATTACK: 75, TWINEEDLE: 77, LEVEL_DAMAGE: 87, PSYWAVE: 88, COUNTER: 89, SNORE: 92, FLAIL: 99, FALSE_SWIPE: 101,
   TRIPLE_KICK: 104, ROLLOUT: 117, FURY_CUTTER: 119, RETURN: 121, PRESENT: 122, FRUSTRATION: 123, MAGNITUDE: 126,
   PURSUIT: 128, SONIC_BOOM: 130, HIDDEN_POWER: 135, MIRROR_COAT: 144, GUST: 146, EARTHQUAKE: 147, FUTURE_SIGHT: 148,
   FLY_DOUBLE: 149, STOMP: 150, BEAT_UP: 154, SPIT_UP: 161, FACADE: 169, SMELLING_SALT: 171, REVENGE: 185,
@@ -55,6 +58,8 @@ export const E = {
   RECOIL_BURN: 253, STRUGGLE: 254, SURF: 257, WHIRLPOOL: 261, RECOIL_PARALYZE: 262, JUDGMENT: 268, RECOIL_HALF: 269,
   FIRE_FANG: 273,
 } as const;
+/** Effect 88: vanilla's Psywave; Platinum Kaizo rewrote its script into a three-hit move (Triple Axel, Fury Cutter). */
+const TRIPLE_HACK = E.PSYWAVE;
 
 const MOVE_STRUGGLE = 165;
 const MOVE_SOLAR_BEAM = 76;
@@ -187,9 +192,9 @@ export function calculateDamage(battle: Battle, moveId: string, ctx: MoveContext
   const num = moveNum(move);
 
   // ---------- Three-hit moves: each hit runs the formula with its own power; add them up ----------
-  // Effect 104 (Triple Kick, Rock Wrecker) and the hack's effect 88 (Triple Axel, Fury Cutter): each hit checks
+  // Effect 104 (Triple Kick, Rock Wrecker) and Platinum Kaizo's effect 88 (Triple Axel, Fury Cutter): each hit checks
   // accuracy again and a miss ends the move; the power goes up by 10 a hit (the docs' text; PKCalc's numbers).
-  if ((effect === E.TRIPLE_KICK || effect === E.TRIPLE_HACK) && ctx.tripleKickPower === undefined) {
+  if ((effect === E.TRIPLE_KICK || (effect === TRIPLE_HACK && isPlatinumKaizo())) && ctx.tripleKickPower === undefined) {
     const n = ctx.hitCount && ctx.hitCount >= 1 && ctx.hitCount <= 3 ? ctx.hitCount : 3;
     const each = [0, 1, 2].slice(0, n).map((k) => calculateDamage(battle, moveId, { ...ctx, tripleKickPower: move.power + 10 * k }));
     const first = each[0];
@@ -309,6 +314,13 @@ export function calculateDamage(battle: Battle, moveId: string, ctx: MoveContext
   switch (effect) {
     case E.LEVEL_DAMAGE: return setDamage(atk.level, "Damage equals the user's level.");
     case E.SONIC_BOOM: return setDamage(20, "Always 20 damage.");
+    case E.PSYWAVE: {
+      if (isPlatinumKaizo()) break; // the three-hit move above
+      // level × (Random() % 11 × 10 + 50) / 100: 11 equally likely values.
+      if (ts.block) return empty({ moveType, effectiveness: 0, note: ts.block });
+      return fixed(Array.from({ length: 11 }, (_, r) => div(atk.level * (r * 10 + 50), 100)),
+        "50–150% of the user's level in steps of 10% (11 equally likely values).");
+    }
     case E.DRAGON_RAGE: return setDamage(40, "Always 40 damage.");
     case E.SUPER_FANG: return setDamage(Math.max(1, div(def.hp, 2)), "Half the target's current HP.");
     case E.ENDEAVOR:
@@ -616,8 +628,8 @@ function baseDamage(battle: Battle, move: PkMove, moveType: string, inPower: num
  *  type its move-id switch gives (Natural Gift, Judgment, Hidden Power, Gyro Ball, Return, Frustration, Low Kick, Grass
  *  Knot; `ctx.fixedBasePower` overrides the power, e.g. for its Magnitude draw), CalcMoveDamage with no crit and
  *  powerMul 10, then ApplyTypeChart (an immunity, Levitate, Magnet Rise or Wonder Guard makes it 0). Dragon Rage,
- *  Sonic Boom, Seismic Toss and Night Shade are fixed and skip STAB and the chart. Psywave's id (149, the hack's Triple
- *  Axel) is estimated from a random draw: not done here; nor is Magnitude's (222, the hack's Bulldoze) unless
+ *  Sonic Boom, Seismic Toss and Night Shade are fixed and skip STAB and the chart. Psywave's id (149; Platinum Kaizo's
+ *  Triple Axel) is estimated from a random draw: not done here; nor is Magnitude's (222; Platinum Kaizo's Bulldoze) unless
  *  `ctx.fixedBasePower` gives the drawn power. No absorbing abilities, no move-specific failures, no berries.
  *  The 16 rolls are the AI's variance, applied LAST: Divide(d × (85 + i), 100). */
 function formulaDamage(battle: Battle, move: PkMove, ctx: MoveContext): DamageResult {

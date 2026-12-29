@@ -10,6 +10,7 @@ const GAME_INFO: Record<string, ReturnType<typeof lazy>> = {
   unbound: lazy(() => import("./info/cfru.tsx").then((m) => ({ default: m.UnboundInfo }))),
   radicalred: lazy(() => import("./info/cfru.tsx").then((m) => ({ default: m.RadicalRedInfo }))),
   platinumkaizo: lazy(() => import("./info/platinumkaizo.tsx").then((m) => ({ default: m.PlatinumKaizoInfo }))),
+  renegadeplatinum: lazy(() => import("./info/renegadeplatinum.tsx").then((m) => ({ default: m.RenegadePlatinumInfo }))),
   emeraldkaizo: lazy(() => import("./info/emeraldkaizo.tsx").then((m) => ({ default: m.EmeraldKaizoInfo }))),
 };
 

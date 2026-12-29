@@ -1,7 +1,7 @@
 # Cubed Calcs
 
 Damage and AI calculators for ROM hacks, as a static site. Pick the game from the title at the top of the page
-(or open `?game=unbound`, `?game=radicalred`, `?game=emeraldkaizo`, `?game=platinumkaizo`). Each game has its own data, damage engine and AI, behind the shared UI
+(or open `?game=unbound`, `?game=radicalred`, `?game=emeraldkaizo`, `?game=platinumkaizo`, `?game=renegadeplatinum`). Each game has its own data, damage engine and AI, behind the shared UI
 (`src/game.ts`, `src/games/`):
 
 - **Inclement Emerald** (v1.13): everything below.
@@ -16,6 +16,9 @@ Damage and AI calculators for ROM hacks, as a static site. Pick the game from th
 - **Platinum Kaizo**: vanilla Platinum's Gen 4 engine and trainer AI with the hack's data (PKCalc, the hack's docs and
   kaizo-battle-planner's ROM notes). Run `sh scripts/download-platinumkaizo.sh` and `npm run data:platinumkaizo` once
   before `npm run dev`.
+- **Renegade Platinum** (1.3.0 Complete): the same Gen 4 engine and vanilla Platinum's trainer AI, with the hack's ROM
+  data from a reconstruction of its source and areas from Drayano's documentation. Run
+  `sh scripts/download-renegadeplatinum.sh` and `npm run data:renegadeplatinum` once before `npm run dev`.
 
 ## Inclement Emerald
 

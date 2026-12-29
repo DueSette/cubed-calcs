@@ -13,6 +13,7 @@ export const GAMES: GameEntry[] = [
   { id: "radicalred", name: "Radical Red", load: () => import("./radicalred.ts") },
   { id: "emeraldkaizo", name: "Emerald Kaizo", load: () => import("./emeraldkaizo.ts") },
   { id: "platinumkaizo", name: "Platinum Kaizo", load: () => import("./platinumkaizo.ts") },
+  { id: "renegadeplatinum", name: "Renegade Platinum", load: () => import("./renegadeplatinum.ts") },
 ];
 
 export const DEFAULT_GAME = "inclement";

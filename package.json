@@ -13,6 +13,7 @@
     "data:radicalred": "node scripts/build-radicalred-data.mjs",
     "data:emeraldkaizo": "node scripts/build-emeraldkaizo-data.mjs && node scripts/build-emeraldkaizo-ai-data.mjs",
     "data:platinumkaizo": "node scripts/build-platinumkaizo-data.mjs && node scripts/build-platinumkaizo-ai-data.mjs",
+    "data:renegadeplatinum": "node scripts/build-renegadeplatinum-data.mjs && node scripts/build-renegadeplatinum-ai-data.mjs",
     "test": "node --test \"src/**/*.test.ts\"",
     "predev": "node scripts/check-data.mjs",
     "prebuild": "node scripts/check-data.mjs",

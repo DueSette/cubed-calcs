@@ -86,6 +86,19 @@ is extracted on your machine (`scripts/download-emeraldkaizo.sh`, `npm run data:
 The data is downloaded and built on your machine (`scripts/download-platinumkaizo.sh`, `npm run data:platinumkaizo`)
 into the git-ignored `data-source/`.
 
+## Pokémon Renegade Platinum
+
+- **Pokémon Renegade Platinum** by **Drayano** (v1.3.0 Complete), and its official documentation, read as HTML from
+  KewaunC's copy: <https://github.com/KewaunC/Renegade-Platinum-Documentation> (commit `e335a25`): trainer areas and
+  order, and the natures and abilities used to check ours.
+- **renegade-platinum-decomp** by **Scrapper38-alt**, a reconstruction of the hack's source on pret/pokeplatinum whose
+  trainer, Pokémon and move data match the ROM: <https://github.com/Scrapper38-alt/renegade-platinum-decomp>
+  (commit `1fc0685`). It has no licence, so we read facts from it and copy no code.
+- The engine and AI are Platinum Kaizo's (above), run with vanilla Platinum's AI script from the reconstruction.
+
+The data is downloaded and built on your machine (`scripts/download-renegadeplatinum.sh`,
+`npm run data:renegadeplatinum`) into the git-ignored `data-source/`.
+
 ## Code
 
 - This project's code: MIT licence, see [LICENSE](LICENSE).

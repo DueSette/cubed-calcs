@@ -3,6 +3,7 @@
 // explicit stats and types, and the moves, species and items used are hand-built and added to the data tables under
 // TEST_ keys, so the numbers don't depend on the hack's data (the last tests use the real data). Moves carry the hack's battle effect ids (`effect`).
 
+import "../install.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { battleSpeed, calcStats, calculateDamage, endOfTurn, entryHazardDamage, hiddenPower } from "./index.ts";

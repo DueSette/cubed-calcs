@@ -1,5 +1,6 @@
 // Tests for the Platinum Kaizo AI port (vanilla Platinum's trainer AI on the hack's data), through the path the page
 // uses (buildState → predictTurn / predictReplacement).
+import "../install.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { trainers } from "../../../data/platinumkaizo.ts";

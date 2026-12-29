@@ -1,40 +1,21 @@
-// What the Platinum Kaizo AI port reads: the hack's game data (src/data/platinumkaizo.ts) and the trainer AI script
-// with Platinum's numeric constants, type chart and item parameters (data-source/generated/platinumkaizo-ai/script.json,
-// scripts/build-platinumkaizo-ai-data.mjs). The state holds the game's numbers; this module maps the data module's
-// names to them. Moves keep vanilla's numbers in the hack (Triple Axel is 149, Psywave's slot), so every id comes
-// from the data module's `id` and the script's constants compare against those.
+// What the Gen 4 AI port reads: the installed game's data and its trainer AI script with Platinum's numeric constants,
+// type chart and item parameters (src/games/gen4/data.ts: Platinum Kaizo's or Renegade Platinum's; the script from
+// data-source/generated/<game>-ai/script.json, scripts/lib/gen4-ai-script.mjs). The state holds the game's numbers;
+// this module maps the data module's names to them. Moves keep vanilla's numbers in the hacks (Platinum Kaizo's Triple
+// Axel is 149, Psywave's slot), so every id comes from the data module's `id` and the script's constants compare
+// against those.
 
-import * as D from "../../../data/platinumkaizo.ts";
+import * as D from "../../gen4/data.ts";
+import type { ItemRecord, ScriptData } from "../../gen4/data.ts";
 import type { Item, Move, Species, Trainer } from "../../../data/types.ts";
-import scriptJson from "../../../../data-source/generated/platinumkaizo-ai/script.json" with { type: "json" };
 
-/** Vanilla item parameters by item number (res/items/data). */
-export interface ItemRecord {
-  holdEffect: number; param: number; fling: number; ngPower: number; ngType: number;
-  hpRestore?: number; hpRestored?: number; healSleep?: number; healPoison?: number; healBurn?: number;
-  healFreeze?: number; healParalysis?: number; healConfusion?: number; guardSpec?: number;
-  atkStages?: number; defStages?: number; spAtkStages?: number; spDefStages?: number; speedStages?: number;
-  accStages?: number;
-}
-export interface ScriptData {
-  commit: string;
-  /** The flag table: the first command of each AI flag bit's script. */
-  table: number[];
-  /** [op, ...args]: jumps are command indexes, tables indexes into `tables`. */
-  code: (string | number)[][];
-  tables: number[][];
-  labels: Record<string, number>;
-  constants: Record<string, number>;
-  /** sTypeMatchupMultipliers: [attacking type, defending type, multiplier ×10], 0xFE / 0xFF markers included. */
-  typeChart: number[][];
-  items: Record<string, ItemRecord>;
-}
-export const SCRIPT = scriptJson as unknown as ScriptData;
+export type { ItemRecord, ScriptData };
+export const SCRIPT: ScriptData = D.aiScript;
 export const K = SCRIPT.constants;
 /** A constant that must exist. */
 export function k(name: string): number {
   const v = K[name];
-  if (v === undefined) throw new Error(`platinumkaizo AI: unknown constant ${name}`);
+  if (v === undefined) throw new Error(`${D.gen4Game} AI: unknown constant ${name}`);
   return v;
 }
 
@@ -68,12 +49,15 @@ export const speciesIdOf = (s: string): number => species[s]?.id ?? K[s] ?? 0;
 // ---------- Types ----------
 
 export const TYPE_NORMAL = k("TYPE_NORMAL");
-export const TYPE_MYSTERY = k("TYPE_MYSTERY");
-/** "Fire" → TYPE_FIRE's number ("???" → TYPE_MYSTERY). */
+/** Type 9: TYPE_MYSTERY (???) in Platinum Kaizo, TYPE_FAIRY in Renegade Platinum. Hidden Power skips it in both. */
+export const TYPE_SLOT_9 = K.TYPE_MYSTERY ?? k("TYPE_FAIRY");
+/** "Fire" → TYPE_FIRE's number ("???" and unknown names → TYPE_MYSTERY in Platinum Kaizo, TYPE_NORMAL where there's
+ *  no ??? type). */
+const TYPE_UNKNOWN = K.TYPE_MYSTERY ?? TYPE_NORMAL;
 export function typeId(name: string | undefined): number {
-  if (!name) return TYPE_MYSTERY;
+  if (!name) return TYPE_UNKNOWN;
   const v = K[`TYPE_${name.toUpperCase()}`];
-  return v ?? TYPE_MYSTERY;
+  return v ?? TYPE_UNKNOWN;
 }
 export function speciesTypes(s: string): [number, number] {
   const t = species[s]?.types ?? ["Normal"];
@@ -142,7 +126,7 @@ const isPlateEffect = (he: number): boolean => PLATE_EFFECTS.has(he);
 /**
  * An item's parameters: the hack's from the data module where it has them (hold effect, its parameter, Natural Gift,
  * Fling power), else vanilla Platinum's item data. Platinum Kaizo's Plates boost by 50% (the planner's
- * docs/data-discrepancies.md: power 50 in the hack's item data, 20 in vanilla's).
+ * docs/data-discrepancies.md: power 50 in the hack's item data, 20 in vanilla's, which Renegade Platinum keeps).
  */
 export function itemData(id: number): ItemInfo {
   if (!id) return EMPTY_ITEM;
@@ -161,7 +145,7 @@ export function itemData(id: number): ItemInfo {
     }
     if (typeof it.flingPower === "number") info.fling = it.flingPower;
   }
-  if (isPlateEffect(info.holdEffect)) info.param = 50;
+  if (D.isPlatinumKaizo() && isPlateEffect(info.holdEffect)) info.param = 50;
   itemCache.set(id, info);
   return info;
 }

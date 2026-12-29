@@ -1,6 +1,8 @@
 // Pokémon Platinum Kaizo: vanilla Platinum's Gen 4 engine and trainer AI with the hack's data. Data from PKCalc (MIT)
 // and the hack's docs, ROM details from kaizo-battle-planner's notes (MIT), rules from pret's pokeplatinum. Data in
-// src/data/platinumkaizo.ts, the engine in src/games/platinumkaizo/engine and the AI in src/games/platinumkaizo/ai.
+// src/data/platinumkaizo.ts, the engine in src/games/platinumkaizo/engine and the AI in src/games/platinumkaizo/ai (shared
+// with Renegade Platinum through src/games/gen4/data.ts).
+import "./platinumkaizo/install.ts";
 import * as data from "../data/platinumkaizo.ts";
 import * as engine from "./platinumkaizo/engine/index.ts";
 import { rules } from "./platinumkaizo/rules.ts";
