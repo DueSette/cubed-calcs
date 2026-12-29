@@ -184,6 +184,10 @@ label.inline {
 .segmented .seg:last-child {
   border-right: none;
 }
+.seg:disabled {
+  cursor: default;
+  opacity: 0.8;
+}
 .seg.on {
   background: var(--accent-bg);
   color: #fff;

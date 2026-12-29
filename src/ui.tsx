@@ -21,9 +21,9 @@ export function Segmented(props: { value: string; options: { value: string; labe
   );
 }
 
-export function Toggle(props: { label: string; value: boolean; onChange: (v: boolean) => void; title?: string }) {
+export function Toggle(props: { label: string; value: boolean; onChange: (v: boolean) => void; title?: string; disabled?: boolean }) {
   return (
-    <button className={`seg ${props.value ? "on" : ""}`} title={props.title} onClick={() => props.onChange(!props.value)}>
+    <button className={`seg ${props.value ? "on" : ""}`} title={props.title} disabled={props.disabled} onClick={() => props.onChange(!props.value)}>
       {props.label}
     </button>
   );

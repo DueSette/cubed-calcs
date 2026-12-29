@@ -52,7 +52,8 @@ export function InclementInfo() {
             Fake Out...). Untick it for later turns.</li>
           <li><b>Ability seen / Item seen / Moves seen</b>: the AI only knows what you've revealed. Unrevealed abilities are
             guessed; it predicts your damage from the moves it has seen. Trainers with the <i>check foe</i> flag know your
-            ability and moves anyway.</li>
+            ability and moves anyway (the panel then locks Ability seen on), but not your item; their heal and U-turn
+            checks still count only the moves they've seen.</li>
           <li><b>Last move it used</b>: the last move your Pokémon used. The AI guesses you'll use it again, and if it
             landed on the AI's Pokémon it matters for switching (below). In doubles, also pick which of the AI's two it
             hit (by default the one across), or "neither" if it missed, was blocked or aimed elsewhere.</li>

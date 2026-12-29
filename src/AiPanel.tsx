@@ -209,6 +209,8 @@ export function AiPanel(props: AiPanelProps) {
   // Slot B belongs to the partner in a two-trainer battle.
   const owner = tB && aiSlot === 1 ? tB : t;
   const flagNames = [...new Set([...(t?.aiFlags ?? []), ...(tB?.aiFlags ?? [])])];
+  // Inclement's Check Foe: the AI reads your ability and moves directly (AI_GetAbility, GetMovesArray), not your item.
+  const checkFoe = info.id === "inclement" && flagNames.includes("AI_FLAG_CHECK_FOE");
   const aiMon = props.enemyOnField[aiSlot];
   const targetName = (b: number) =>
     b === aiBattler ? "itself" : b % 2 === 1 ? `its partner ${speciesLabel(props.enemyOnField[b === 1 ? 0 : 1].species)}` : `your ${speciesLabel(props.players[b === 0 ? 0 : 1].species)}`;
@@ -334,13 +336,15 @@ export function AiPanel(props: AiPanelProps) {
           <div key={i} className="know">
             <div className="know-title">Your {speciesLabel(pm.species)}</div>
             <div className="toggles">
-              {!info.aiSeesSets && <Toggle label="Ability seen" value={k.abilityKnown} onChange={(v) => setK(i, { abilityKnown: v })} />}
+              {!info.aiSeesSets && <Toggle label="Ability seen" value={checkFoe || k.abilityKnown} disabled={checkFoe}
+                title={checkFoe ? "This trainer has Check Foe: it knows your ability" : undefined} onChange={(v) => setK(i, { abilityKnown: v })} />}
               <Toggle label="Item seen" value={k.itemKnown} onChange={(v) => setK(i, { itemKnown: v })}
                 title={info.aiSeesSets ? (info.id === "unbound" ? `Only matters for a resist berry, below ${info.difficulties[info.difficulties.length - 1]}` : "The AI already knows your item") : undefined} />
             </div>
             {own.length > 0 && (
               <div className="toggles">
-                <span className="muted small">{info.aiSeesSets ? "Moves it has seen you use:" : "Moves seen:"}</span>
+                <span className="muted small" title={checkFoe ? "Check Foe: it knows all your moves, except when it decides whether to heal or to U-turn / Volt Switch out: then it only counts the moves it has seen you use" : undefined}>
+                  {info.aiSeesSets ? "Moves it has seen you use:" : checkFoe ? "Moves seen (it knows them all; only its heal and U-turn checks use these):" : "Moves seen:"}</span>
                 {own.map((m) => (
                   <Toggle key={m} label={moveName(m)} value={k.seen.includes(m)}
                     onChange={(v) => setK(i, { seen: v ? [...k.seen, m] : k.seen.filter((x) => x !== m) })} />
@@ -366,7 +370,7 @@ export function AiPanel(props: AiPanelProps) {
       })}
       <p className="muted small">
         AI flags{tB ? ` (${t?.name} and ${tB.name} together, as the game does)` : ""}: {flagNames.map((f) => f.replace(/^AI_(FLAG|SCRIPT)_/, "").toLowerCase().replaceAll("_", " ")).join(", ")}.
-        {info.id === "inclement" && "No Inclement trainer carries bag items, so the AI never uses Potions or X items."}
+        {info.id === "inclement" && " No Inclement trainer carries bag items, so the AI never uses Potions or X items."}
       </p>
     </section>
   );
