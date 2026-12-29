@@ -42,7 +42,7 @@ src/js/trainer_ai.js
 "
 for f in $FILES; do
   mkdir -p "$OUT/$(dirname "$f")"
-  curl -sSfL --retry 3 "https://raw.githubusercontent.com/kvarflow/rr-calc/$COMMIT/$f" -o "$OUT/$f"
+  curl -sSfL --retry 6 --retry-all-errors "https://raw.githubusercontent.com/kvarflow/rr-calc/$COMMIT/$f" -o "$OUT/$f"
 done
 echo "$COMMIT" > "$OUT/COMMIT"
 du -sh "$OUT"
